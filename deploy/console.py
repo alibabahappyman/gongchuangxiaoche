@@ -1,4 +1,5 @@
 """One local launcher for the USB, LAN and WiFi tools."""
+import argparse
 import json
 import os
 import threading
@@ -63,14 +64,16 @@ class Panel(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', mime+'; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors file: http://localhost:* http://127.0.0.1:*; form-action 'none'; base-uri 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors https://8.217.153.127 file: http://localhost:* http://127.0.0.1:*; form-action 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(body.encode())
 
     def do_GET(self):
         if self.headers.get('Host') != ORIGIN[7:] or self.path != '/':
             return self.reply(404, '')
-        self.reply(200, Path(__file__).with_name('lan.html').read_text('utf-8-sig'), 'text/html')
+        target = self.server.links.target
+        page = Path(__file__).with_name('lan.html').read_text('utf-8-sig')
+        self.reply(200, page.replace('__ACTIVE_IP__', target[0] if target else ''), 'text/html')
 
     def do_POST(self):
         h = self.headers
@@ -115,8 +118,14 @@ class ConsoleServer(ThreadingHTTPServer):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--lan', help='Nano WiFi IPv4')
+    parser.add_argument('--no-open', action='store_true', help='Keep the current browser tab')
+    args = parser.parse_args()
     page = str(ROOT/'stm32-debug-console-v2.html')
     links = Links()
+    if args.lan:
+        links.target = camera.endpoint('2',args.lan)
     servers = []
     try:
         for port, handler, marker in [(18095, Panel, b'X-Robot-LAN'), (18094, wifi_bridge.Handler, b'X-Robot-Wifi')]:
@@ -127,7 +136,8 @@ def main():
                     print(f'本机端口 {port} 已占用，请关闭冲突程序再试。')
                     return 1
                 if port == 18095:
-                    os.startfile(page)
+                    if not args.no_open:
+                        os.startfile(page)
                     return 0
                 continue
             server.links = links
@@ -135,7 +145,8 @@ def main():
             threading.Thread(target=server.serve_forever, daemon=True).start()
         print('调试台已启动，请保持此窗口打开。按 Ctrl+C 退出。')
         print('04 视觉调试可选自动连接或填写局域网 IP，08 系统设置可管理热点。')
-        os.startfile(page)
+        if not args.no_open:
+            os.startfile(page)
         while True:
             links.update()
             time.sleep(1)

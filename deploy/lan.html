@@ -5,18 +5,19 @@ body{margin:0;color:#334155;font:14px system-ui}form{display:flex;gap:6px;flex-w
 <output role="status">电脑和 Nano 需接入同一局域网。</output>
 <script>
 const field=document.querySelector('input'),msg=document.querySelector('output');
-try{field.value=localStorage.getItem('nano-ip')||''}catch{}
+const activeIP='__ACTIVE_IP__';
+try{field.value=activeIP||localStorage.getItem('nano-ip')||''}catch{}
 async function change(ip){
  try{
   const r=await fetch('/lan',{method:'POST',headers:{'Content-Type':'application/json','X-Robot-LAN':'1'},body:JSON.stringify({ip})});
   msg.textContent=await r.text();
   if(r.ok){
    if(ip)try{localStorage.setItem('nano-ip',ip)}catch{}
-   parent.postMessage({type:ip?'lanStart':'lanStop'},'*')
+   parent.postMessage({type:ip?'lanStart':'lanStop',ip},'*')
   }
  }catch{msg.textContent='请重新运行启动调试台.cmd'}
 }
 document.querySelector('form').onsubmit=e=>{e.preventDefault();change(field.value.trim())};
 document.querySelector('#off').onclick=()=>change('');
-parent.postMessage({type:'lanReady'},'*')
+parent.postMessage({type:'lanReady',ip:activeIP},'*')
 </script>

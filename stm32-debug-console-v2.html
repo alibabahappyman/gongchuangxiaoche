@@ -310,12 +310,12 @@ body.team,body.team.compact{--rail:0px}
 <section class="view" id="nano-view">
 <div class="card" id="vision-header"><div class="bar" id="nano-connection"><strong>视觉连接</strong><span class="muted" id="nano-connection-state" role="status">未连接</span>
 <button class="btn" id="nano-auto">自动连接</button><button class="btn" id="nano-usb">USB 直连</button><button class="btn" id="nano-lan">局域网</button><button class="btn" id="nano-public">公网调试</button><button class="btn" id="nano-return">断开</button><button class="btn" id="nano-connection-settings">高级设置</button></div>
-<div class="muted" id="vision-hint" style="padding:8px 16px 12px">请选择连接方式。团队成员登录即可申请控制权，访客可用观看码。</div><div id="lan-panel" hidden style="padding:0 16px 8px"><div class="muted" id="lan-help">请双击「启动调试台.cmd」并保持窗口开启，再点局域网。</div><iframe hidden title="局域网转发" style="border:0;width:100%;height:108px"></iframe></div></div>
+<div class="muted" id="vision-hint" style="padding:8px 16px 12px">请选择连接方式。团队成员登录即可申请控制权，访客可用观看码。</div><div id="lan-panel" hidden style="padding:0 16px 8px"><div class="muted" id="lan-help">请运行新版「启动调试台.cmd」，允许浏览器访问本地网络，再点局域网。首次连接需填写 Nano 的 WiFi IP。</div><iframe allow="local-network-access; loopback-network" hidden title="局域网转发" style="border:0;width:100%;height:108px"></iframe></div></div>
 <details hidden class="card" id="wifi-panel"><summary class="bar" style="display:list-item;cursor:pointer"><strong>Nano WiFi 管理</strong> · <span class="muted">热点和 ECS 状态</span></summary>
-<div class="body"><p class="muted">双击「启动调试台.cmd」后，用 USB 连接 Nano 即可管理热点。仅观看公网画面无需启动此工具。</p>
-<iframe title="Nano WiFi 管理" style="width:100%;height:645px;border:0;border-radius:10px"></iframe></div></details>
+<div class="body"><p class="muted">允许浏览器访问本地网络并双击新版「启动调试台.cmd」后，用 USB 连接 Nano 即可管理热点。仅观看公网画面无需启动此工具。</p>
+<iframe allow="local-network-access; loopback-network" title="Nano WiFi 管理" style="width:100%;height:645px;border:0;border-radius:10px"></iframe></div></details>
 <details class="card" id="nano-links" hidden><summary class="bar" style="display:list-item"><strong>高级连接设置</strong><span id="remote-note" role="status" class="muted">首次使用，请选择连接方式</span></summary><div class="body"><div class="tools"><input class="btn" id="remote-host" type="url" placeholder="https://相机域名" aria-label="远程视觉服务地址"><button class="btn primary" id="remote-open">远程访问</button><button class="btn" id="nano-real">已有 SSH 转发 · 8090</button></div><div class="muted">仅填写车主确认的 HTTPS 地址。断开会取消自动连接，不会关闭相机。</div></div></details>
-<iframe hidden title="独立视觉调试" id="nano-frame" allow="fullscreen" name="localVisionConsole" style="width:100%;height:1050px;border:0"></iframe>
+<iframe hidden title="独立视觉调试" id="nano-frame" allow="fullscreen; local-network-access; loopback-network" name="localVisionConsole" style="width:100%;height:1050px;border:0"></iframe>
 <div class="card">
 <div class="bar"><h2>相机监看</h2><div class="tools" id="nano-layout"><button class="tab" data-cols="1">单屏</button><button class="tab" data-cols="2">左右双屏</button><button class="tab" data-cols="3">三屏并排</button></div></div>
 <div class="body">
@@ -898,7 +898,8 @@ controls();initBackend();
   q('#nano-view').dispatchEvent(new CustomEvent('visualHandshake',{detail:e.data}));
   clearTimeout(frame.deadline);
   q('#remote-note').textContent=frame.dataset.name+' · '+(vision||e.data.phase||'等待验证');
-  q('#nano-connection-state').textContent=(q('#nano-auto').getAttribute('aria-pressed')==='true'?'自动 · ':'')+frame.dataset.name+' · '+(vision||e.data.phase||'等待验证');
+  const ip=frame.dataset.ip,rtt=e.data.rtt;
+  q('#nano-connection-state').textContent=(q('#nano-auto').getAttribute('aria-pressed')==='true'?'自动 · ':'')+frame.dataset.name+(ip?' · '+ip:'')+(Number.isFinite(rtt)?' · 往返 '+rtt+' ms':'')+' · '+(vision||e.data.phase||'等待验证');
   if(e.data.height)frame.style.height=Math.min(6000,Math.max(700,Number(e.data.height)))+'px';
   const incoming=e.data.code,from=vision?.startsWith('模拟')?'模拟扫码':'视觉扫码';
   if(!valid(incoming))lastScan='';
@@ -917,13 +918,15 @@ controls();initBackend();
 <script id="nano-script">
 (()=>{
 const root=document.querySelector('#nano-view'),get=s=>root.querySelector(s);
+const consoleOrigin='https://8.217.153.127';
+const localTools=location.origin===consoleOrigin||location.protocol==='file:'||['127.0.0.1','localhost'].includes(location.hostname);
 const names={obstacle:'避障',front:'扫码',down:'朝下'},ids=Object.keys(names);
 if(!document.querySelector('[data-view="nano-view"]')){
  get('#nano-connection').closest('.card').hidden=true;
 }
 if(document.querySelector('[data-view="nano-view"]')){
  const wifi=get('#wifi-panel'),wifiFrame=wifi.querySelector('iframe');
- if(location.protocol==='file:'||['127.0.0.1','localhost'].includes(location.hostname)){
+ if(localTools){
   wifi.hidden=false;
   wifi.ontoggle=()=>{wifiFrame.src=wifi.open?'http://127.0.0.1:18094/':'about:blank'};
  }
@@ -949,8 +952,8 @@ if(document.querySelector('[data-view="nano-view"]')){
  };
  const iframe=get('#nano-frame'),publicHost='https://8.217.153.127';
  const labels={18178:'USB 直连',18179:'局域网',8090:'已有 SSH 转发',[publicHost]:'公网调试'};
- const hints={18178:'请运行「启动调试台.cmd」，插上 USB 数据线并保持窗口打开。',18179:'请运行「启动调试台.cmd」，在下方填写 Nano 的 WiFi 地址并连接。',8090:'请先将 Nano 8090 转发至本机 8090。',[publicHost]:'请检查 Nano 外网、ECS 中转和视觉调试服务。'};
- const local=location.protocol==='file:'||['localhost','127.0.0.1'].includes(location.hostname);
+ const hints={18178:'请允许浏览器访问本地网络，运行新版「启动调试台.cmd」，插上 USB 数据线并保持窗口打开。',18179:'请允许浏览器访问本地网络，运行新版「启动调试台.cmd」，在下方填写 Nano 的 WiFi 地址并连接。',8090:'请先将 Nano 8090 转发至本机 8090。',[publicHost]:'请检查 Nano 外网、ECS 中转和视觉调试服务。'};
+ const local=localTools;
  const modes={auto:'nano-auto',18178:'nano-usb',18179:'nano-lan',[publicHost]:'nano-public',8090:'nano-real'};
  const indicator=get('#nano-connection-state'),hint=get('#vision-hint');
  let mode=0,route=0,sequence=[],due=0,first=true,beat=0,waiting=false;
@@ -959,7 +962,7 @@ if(document.querySelector('[data-view="nano-view"]')){
   root.classList.toggle('linked',ok);
  };
  // Check the direct page without sending a camera key or starting a stream.
- let probe=null,probeAt=0,failures=0,lostAt=0;
+ let nextLan=false,probe=null,probeAt=0,failures=0,lostAt=0;
  function cancelProbe(){
   if(!probe)return;
   clearTimeout(probe.timer);
@@ -967,10 +970,12 @@ if(document.querySelector('[data-view="nano-view"]')){
   probe.remove();probe=null;
  }
  function directCheck(){
-  const port=route===18179&&!beat?18179:18178;
+  // Recheck the current direct link before login, and both higher-priority routes on ECS.
+  const port=route===publicHost?(nextLan?18179:18178):route===18179&&!beat&&nextLan?18179:18178;
+  nextLan=!nextLan;
   const origin='http://127.0.0.1:'+port;
   const test=probe=document.createElement('iframe');
-  test.hidden=true;test.name='localVisionConsole';test.title='直连状态检查';
+  test.allow='local-network-access; loopback-network';test.hidden=true;test.name='localVisionConsole';test.title='直连状态检查';
   function finish(ok){
    if(probe!==test)return;
    cancelProbe();probeAt=Date.now()+3000;
@@ -979,7 +984,7 @@ if(document.querySelector('[data-view="nano-view"]')){
     failures=ok?0:failures+1;
     if(failures>=2&&sequence.length)connectNext();
    }else if(ok){
-    sequence=[18178,18179,publicHost];connectNext();
+    sequence=port===18179?[18179,publicHost]:[18178,18179,publicHost];connectNext();
    }
   }
   test.listener=e=>{
@@ -995,6 +1000,8 @@ if(document.querySelector('[data-view="nano-view"]')){
   ready(false);beat=0;waiting=true;
   iframe.dataset.remote=typeof route==='string'?route:'';
   iframe.dataset.name=labels[route]||route||'未连接';
+  iframe.dataset.ip=route===18178?'192.168.55.1':route===18179?lanIP:route===publicHost?'8.217.153.127':route===8090?'127.0.0.1':'';
+  if(route===18179&&lanPanel.hidden)lanFrame.src=lanOrigin+'/';
   indicator.textContent=route?(mode==='auto'?'自动 · ':'')+iframe.dataset.name+' · 连接中…':'已断开';
   hint.textContent=mode==='auto'?'优先 USB，其次局域网和公网。双击「启动调试台.cmd」并保持窗口打开，可在插回 USB 后恢复直连。':route===publicHost?'Nano 可使用任意能上网的热点。队友无需连接同一热点。':hints[route]||'只向可信的视觉服务输入访问码。';
   note.textContent='';
@@ -1004,19 +1011,27 @@ if(document.querySelector('[data-view="nano-view"]')){
   if(!route){waiting=false;hint.textContent='请选择连接方式，再登录或输入访问码。'}
  }
  const lanPanel=get('#lan-panel'),lanFrame=lanPanel.querySelector('iframe'),lanOrigin='http://127.0.0.1:18095';
+ let lanIP='';
  function openLan(){
   lanPanel.hidden=false;
-  if(lanFrame.hidden)lanFrame.src=lanOrigin+'/';
+  lanFrame.hidden=true;get('#lan-help').hidden=false;lanFrame.src=lanOrigin+'/';
  }
  window.addEventListener('message',e=>{
   if(!local||e.source!==lanFrame.contentWindow||e.origin!==lanOrigin)return;
+  if(['lanReady','lanStart','lanStop'].includes(e.data?.type)){
+   lanIP=/^\d{1,3}(\.\d{1,3}){3}$/.test(e.data.ip)?e.data.ip:'';
+   if(route===18179&&lanIP){
+    iframe.dataset.ip=lanIP;
+    if(!waiting&&!indicator.textContent.includes(lanIP))indicator.textContent=indicator.textContent.replace(labels[18179],labels[18179]+' · '+lanIP);
+   }
+  }
   if(e.data?.type==='lanReady'){lanFrame.hidden=false;get('#lan-help').hidden=true}
   if(lanPanel.hidden)return;
   if(e.data?.type==='lanStart')embed(18179);
   if(e.data?.type==='lanStop'&&route===18179){embed(0);openLan()}
  });
  function embed(choice){
-  if(choice===18179&&local)openLan();else lanPanel.hidden=true;
+  if(choice===18179&&local)lanPanel.hidden=false;else lanPanel.hidden=true;
   first=false;mode=choice;
   try{localStorage.setItem('vision-choice',JSON.stringify(choice))}catch{}
   for(const [key,id] of Object.entries(modes)){
@@ -1030,7 +1045,7 @@ if(document.querySelector('[data-view="nano-view"]')){
  for(const [key,id] of Object.entries(modes)){
   if(!local&&Number(key))get('#'+id).hidden=true;
   get('#'+id).onclick=()=>{
-   if(id==='nano-lan'&&local){if(route!==18179)embed(0);openLan();return}
+   if(id==='nano-lan'&&local){openLan();if(route!==18179)embed(18179);return}
    embed(Number(key)||key)
   }
  }
@@ -1040,6 +1055,10 @@ if(document.querySelector('[data-view="nano-view"]')){
   const lost=e.detail.phase?.includes('中断');
   lostAt=lost?(lostAt||Date.now()):0;
   waiting=false;beat=e.detail.label?Date.now():0;due=0;ready(true);
+  if(mode==='auto'&&route===publicHost&&!lost){
+   hint.textContent='当前走 ECS。直连请运行新版「启动调试台.cmd」并允许本地网络访问，局域网首次使用需填写 IP。';
+   return;
+  }
   if(mode==='auto'&&!e.detail.label){
    hint.textContent=lost?'连接中断，正在检查其他线路…':'请登录或使用访问码。切换线路后需要重新验证。';
    return;
@@ -1078,7 +1097,7 @@ if(document.querySelector('[data-view="nano-view"]')){
   let choice;
   try{choice=JSON.parse(localStorage.getItem('vision-choice'))}catch{}
   if(choice===0)embed(0);
-  else if(choice===18179&&local){embed(0);openLan()}
+  else if(choice===18179&&local){openLan();embed(18179)}
   else if(choice===publicHost||choice==='auto'||(local&&[18178,18179,8090].includes(choice)))embed(choice);
   else if(host.value&&choice===host.value)get('#remote-open').click();
   else embed(local?'auto':publicHost)
@@ -1153,7 +1172,7 @@ async function cloudCall(payload){
 }
 window.addEventListener('message',async e=>{
  if(parent===window||e.source!==parent||window.name!=='localVisionConsole'||e.data?.type!=='teamRequest'||!e.ports[0])return;
- if(e.origin!=='null'&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))return;
+ if(e.origin!==consoleOrigin&&e.origin!=='null'&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))return;
  const port=e.ports[0];
  try{port.postMessage({data:await cloudCall(e.data.payload)})}
  catch(err){port.postMessage({error:err.message})}
@@ -1350,7 +1369,7 @@ function update(){
  circlesUI.refresh();discUI.refresh();
  if(!studio.hidden&&(!key||state&&!state.cameras.down.active)){closeStudio();return}
  for(const el of grid.querySelectorAll('.screen'))el.classList.toggle('live-first',!!state?.cameras[el.dataset.cam]?.active);
- if(parent!==window&&window.name==='localVisionConsole'&&(!document.referrer||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(document.referrer)))parent.postMessage({type:'visionState',teamMember:key.startsWith('session.')?state?.access?.member:'',height:root.offsetHeight+30,phase:retryAt?'连接中断，重试中':key?'正在验证':'等待登录',label:state?(state.demo?'模拟 ':'视觉 ')+state.count+'/3':'',code:state?.cameras.front.result,
+ if(parent!==window&&window.name==='localVisionConsole'&&(!document.referrer||new URL(document.referrer).origin===consoleOrigin||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(document.referrer)))parent.postMessage({type:'visionState',teamMember:key.startsWith('session.')?state?.access?.member:'',height:root.offsetHeight+30,phase:retryAt?'连接中断，重试中':key?'正在验证':'等待登录',label:state?(state.demo?'模拟 ':'视觉 ')+state.count+'/3':'',code:state?.cameras.front.result,
  metrics:state?.metrics,rtt:state?.rtt,owner:state?(state.access?.mine?'我':state.access?.occupied?(state.access.holder||'其他成员'):'空闲'):'',
  feeds:state?Object.fromEntries(ids.map(id=>{
  const c=state.cameras[id],el=grid.querySelector('[data-cam="'+id+'"]');
@@ -2014,7 +2033,7 @@ function chooseCamera({id,code}){
 }
 window.addEventListener('cameraSelection',e=>chooseCamera(e.detail));
 window.addEventListener('message',e=>{
- if(parent!==window&&e.source===parent&&['taskTarget','selectCamera','panelVisibility'].includes(e.data?.type)&&(e.origin==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))){
+ if(parent!==window&&e.source===parent&&['taskTarget','selectCamera','panelVisibility'].includes(e.data?.type)&&(e.origin===consoleOrigin||e.origin==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))){
   if(e.data.type==='panelVisibility'){if(panelVisible!==!!e.data.visible){panelVisible=!!e.data.visible;update()}return}
   if(e.data.type==='selectCamera')chooseCamera(e.data);
   else if(e.data.code===''||/^[1-6]{3}\+[123]{3}\+[1-6]{3}\+[123]{3}$/.test(e.data.code)){get('#nano-code').value=e.data.code;targetSummary()}
@@ -2256,7 +2275,7 @@ $('console-version').textContent='v2.2 · 团队同步';
 $('backup-data').onclick=()=>download('小车调试备份',db);
 $('vision-link').onclick=()=>{go('nano-view');setTimeout(()=>{if(!$('nano-links').open)$('nano-connection-settings').click()},0)};
 prefs.append($('wifi-panel'));
-if(!$('wifi-panel').hidden){
+if(!$('wifi-panel').hidden&&location.origin!=='https://8.217.153.127'){
  const team=document.createElement('details');team.className='panel';
  team.innerHTML='<summary style="cursor:pointer;padding:12px"><strong>团队成员管理</strong> · 管理员 USB 直连</summary><iframe title="团队成员管理" style="width:100%;height:430px;border:0"></iframe>';
  team.ontoggle=()=>team.querySelector('iframe').src=team.open?'http://127.0.0.1:18094/#team':'about:blank';

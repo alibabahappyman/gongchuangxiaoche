@@ -20,7 +20,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors file: http://localhost:* http://127.0.0.1:*; form-action 'none'; base-uri 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors https://8.217.153.127 file: http://localhost:* http://127.0.0.1:*; form-action 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(payload)
 

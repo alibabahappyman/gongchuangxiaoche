@@ -120,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control','no-store')
         if args.embed_local or self.headers.get('Host') in ('127.0.0.1:{}'.format(args.port), '127.0.0.1:18178', '127.0.0.1:18179'):
-            self.send_header('Content-Security-Policy', "frame-ancestors file: http://127.0.0.1:* http://localhost:*")
+            self.send_header('Content-Security-Policy', "frame-ancestors https://8.217.153.127 file: http://127.0.0.1:* http://localhost:*")
         else:
             self.send_header('X-Frame-Options','DENY')
         self.end_headers()
