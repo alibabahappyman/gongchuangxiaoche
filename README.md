@@ -18,3 +18,7 @@ nano_cameras.py 是调试服务入口，camera_accounts.py 和 camera_team.py �
 ## 协作
 
 从最新 main 创建个人分支，提交并推送后发起 Pull Request。合并前检查页面与设备兼容性。GitHub 仓库公开，禁止提交密码、私钥、相机照片、账号数据库和实车标定文件。服务器网页发布、Nano 更新和 STM32 烧录分别管理。
+
+## 网页发布
+
+ECS 的 robot-web.timer 每两分钟从公开 main 分支读取 stm32-debug-console-v2.html。服务器使用预先安装的 sync_web.py 生成首页和 /debug/ 页面，再一次切换两个文件。首页使用比赛页的 HTTP 登录，视觉接口仍需团队账号。比赛监看页、服务器脚本、Nano 和电控不随网页更新。若仓库改为私有，需重新配置只读访问。原工程目录与本仓库相互独立，后续请在本仓库修改并推送。
