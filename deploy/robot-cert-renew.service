@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew robot ECS IP HTTPS certificate
+
+[Service]
+Type=oneshot
+ExecStart=/opt/robot-certbot-venv/bin/certbot renew --quiet --deploy-hook /usr/local/sbin/robot-cert-reload

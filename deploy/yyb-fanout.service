@@ -1,0 +1,17 @@
+[Unit]
+Description=Robot camera shared preview
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -B /opt/yyb-fanout/camera_fanout.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

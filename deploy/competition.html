@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小车比赛画面</title>
+<style>
+  body { margin: 0; background: #0a1020; color: #eef; font: 16px system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 1em; padding: .7em 1em; }
+  a { color: #8bdcff; }
+  img { display: block; max-width: 100%; max-height: calc(100vh - 4em); margin: auto; }
+  #status { margin-left: auto; color: #b7c9db; }
+</style>
+<header><strong>比赛画面</strong><a href="/debug/">视觉调试</a><span id="status">连接中</span></header>
+<img id="stream" src="/competition/stream" alt="Nano 实时画面">
+<script>
+  const stream = document.getElementById('stream');
+  const status = document.getElementById('status');
+  stream.onload = () => status.textContent = '实时';
+  stream.onerror = () => {
+    status.textContent = '画面暂不可用，正在重连';
+    setTimeout(() => { stream.src = '/competition/stream?t=' + Date.now(); }, 3000);
+  };
+</script>
+</html>

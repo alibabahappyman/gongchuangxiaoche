@@ -1,0 +1,22 @@
+﻿<!doctype html><meta charset="utf-8"><style>
+body{margin:0;color:#334155;font:14px system-ui}form{display:flex;gap:6px;flex-wrap:wrap}button,input{border:1px solid #cbd5e1;border-radius:7px;padding:8px;background:white;color:inherit;font:inherit}button{cursor:pointer}button:first-of-type{background:#11655e;color:white}input{width:154px}output{display:block;margin-top:6px}
+</style>
+<form><input aria-label="Nano 局域网 IP" placeholder="Nano 的 WiFi IPv4" maxlength="15" required><button>连接</button><button type="button" id="off">停止转发</button></form>
+<output role="status">电脑和 Nano 需接入同一局域网。</output>
+<script>
+const field=document.querySelector('input'),msg=document.querySelector('output');
+try{field.value=localStorage.getItem('nano-ip')||''}catch{}
+async function change(ip){
+ try{
+  const r=await fetch('/lan',{method:'POST',headers:{'Content-Type':'application/json','X-Robot-LAN':'1'},body:JSON.stringify({ip})});
+  msg.textContent=await r.text();
+  if(r.ok){
+   if(ip)try{localStorage.setItem('nano-ip',ip)}catch{}
+   parent.postMessage({type:ip?'lanStart':'lanStop'},'*')
+  }
+ }catch{msg.textContent='请重新运行启动调试台.cmd'}
+}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();change(field.value.trim())};
+document.querySelector('#off').onclick=()=>change('');
+parent.postMessage({type:'lanReady'},'*')
+</script>

@@ -1,0 +1,17 @@
+[Unit]
+Description=Robot team plans and events
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=yyb-team
+UMask=0077
+ExecStart=/usr/bin/python3 -I /opt/yyb-team/team_cloud.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
