@@ -27,6 +27,7 @@ dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-con
 <form id="signin">
 <label>连接方式<select id="transport"><option value="usb">USB 直连</option><option value="lan">局域网</option><option value="public">公网</option><option value="legacy">管理员 SSH（旧版）</option></select></label>
 <label id="ipbox" hidden>Nano IPv4<input id="address" placeholder="如 192.168.1.23"></label>
+<button type="button" hidden id="findNano">自动发现 Nano</button>
 <label>团队账号<input id="user" autocomplete="username" required></label>
 <label>登录密码<input id="pass" type="password" autocomplete="current-password" required></label>
 <button class="primary" id="login">登录配网</button></form>
@@ -205,16 +206,33 @@ if(teamOnly&&!remote)members();
 else{
 if(setup){transport.querySelector('[value=public]').textContent='离线配网';$('mode').nextElementSibling.textContent='请开 2.4 GHz 手机热点。保存后保持热点开启，Nano 获取地址后会关闭 Nano-Setup。若未连上，请重新扫描或修改密码。'}
 for(const opt of [...transport.options])if(remote!==(opt.value==='public'))opt.remove();
+const findNano=$('findNano');
+findNano.onclick=async()=>{
+ if(busy)return;
+ busy=true;findNano.disabled=transport.disabled=$('login').disabled=$('address').disabled=true;
+ $('hint').textContent='正在查找并验证 Nano…';
+ try{
+  const r=await fetch('/wifi',{method:'POST',headers:{'Content-Type':'application/json','X-Robot-Wifi':'1'},body:JSON.stringify({action:'discover'}),signal:AbortSignal.timeout(18000)});
+  const j=await r.json();
+  if(!r.ok||!j.data?.ip)throw Error(j.message||'请重启启动调试台.cmd');
+  $('address').value=j.data.ip;
+  $('hint').textContent='已验证 Nano · '+j.data.ip+'，请登录配网。';
+ }catch(e){$('hint').textContent=e.message+' 可手动填写 IP。'}
+ finally{busy=false;findNano.disabled=transport.disabled=$('login').disabled=$('address').disabled=false}
+};
 transport.onchange=()=>{
  const legacy=transport.value==='legacy';
+ findNano.hidden=transport.value!=='lan';
+ if(!findNano.hidden&&!$('address').value)try{$('address').value=localStorage.getItem('lastNanoWifiIP')||''}catch{}
  $('ipbox').hidden=transport.value!=='lan';$('address').required=!$('ipbox').hidden;
  for(const id of ['user','pass']){$(id).disabled=legacy;$(id).parentElement.hidden=legacy}
- $('hint').textContent=legacy?'仅限已配置免密 SSH 的管理员电脑。':setup?'已直连 Nano，请用视觉或电控账号登录。':remote?'使用视觉或电控账号登录。Nano 离线时，调试模式下可在车旁连接 Nano-Setup，打开 https://192.168.77.1:18443/ 。':'使用团队账号，USB 无需热点。局域网请填 Nano 的 Wi-Fi 地址。';
+ $('hint').textContent=legacy?'仅限已配置免密 SSH 的管理员电脑。':setup?'已直连 Nano，请用视觉或电控账号登录。':remote?'使用视觉或电控账号登录。Nano 离线时，调试模式下可在车旁连接 Nano-Setup，打开 https://192.168.77.1:18443/ 。':'使用团队账号，USB 无需热点。局域网可自动发现或手填。换热点后请重新发现，历史地址可能已变。';
 };
 transport.onchange();
+$('address').oninput=()=>{$('hint').textContent='请确认当前热点下的 Nano 地址。'};
 $('signin').onsubmit=async e=>{
  e.preventDefault();if(busy)return;
- busy=true;$('login').disabled=transport.disabled=true;
+ busy=true;findNano.disabled=$('login').disabled=transport.disabled=true;
  $('hint').textContent='正在连接 Nano…';
  address=transport.value==='usb'?'192.168.55.1':$('address').value.trim();
  try{
@@ -226,10 +244,11 @@ $('signin').onsubmit=async e=>{
   }
   const data=await request('status');
   if(!Array.isArray(data.saved))throw Error('车端配网服务需要更新');
+  if(transport.value==='lan')try{localStorage.setItem('lastNanoWifiIP',address)}catch{}
   render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
   $('hint').textContent=transport.selectedOptions[0].textContent+' · '+(token?$('user').value:'管理员');
  }catch(err){if(token)request('logout').catch(()=>{});leave(remote&&!setup&&(err instanceof TypeError||err.name==='TimeoutError')?offlineHelp:err.message)}
- finally{$('pass').value='';busy=false;$('login').disabled=transport.disabled=false}
+ finally{$('pass').value='';busy=false;findNano.disabled=$('login').disabled=transport.disabled=false}
 };
 $('logout').onclick=()=>{if(busy)return;if(token)request('logout').catch(()=>{});leave()};
 $('refresh').onclick=()=>call('status');

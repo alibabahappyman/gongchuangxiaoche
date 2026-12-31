@@ -29,12 +29,48 @@ class PinnedNano(HTTPSConnection):
             raise
 
 
+def lan_ip(host):
+    ip = ipaddress.IPv4Address(host)
+    if not any(ip in ipaddress.ip_network(n) for n in (
+            '192.168.0.0/16', '172.16.0.0/12', '10.0.0.0/8')):
+        raise ValueError()
+    return ip
+
+
+def nano_context():
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cafile=str(CERT))
+    return ctx
+
+
+def discover():
+    # Ask for this robot alone. Never send credentials during discovery.
+    try:
+        records = socket.getaddrinfo('jetson-desktop.local', 18443,
+                                     socket.AF_INET, socket.SOCK_STREAM)
+        ctx = nano_context()
+    except OSError:
+        return None
+    for host in list(dict.fromkeys(r[4][0] for r in records if r[4][0] != '192.168.55.1'))[:3]:
+        try:
+            conn = PinnedNano(str(lan_ip(host)), 18443, context=ctx, timeout=4)
+            try:
+                conn.connect()
+                return host
+            finally:
+                conn.close()
+        except (ValueError, OSError, HTTPException):
+            continue
+    return None
+
+
+NOT_FOUND = '未找到可验证的 Nano。请确认双方连同一热点且允许设备互访，或从手机热点列表查 IP 手填。'
+
+
 def direct(handler, req):
     host = handler.headers.get('X-Nano-IP','')
     try:
-        ip = ipaddress.IPv4Address(host)
-        if not any(ip in ipaddress.ip_network(n) for n in ('192.168.0.0/16','172.16.0.0/12','10.0.0.0/8')):
-            raise ValueError()
+        ip = lan_ip(host)
     except ValueError:
         return handler.send(400,'请填写 Nano 的局域网 IPv4 地址')
     if not CERT.is_file():
@@ -42,8 +78,7 @@ def direct(handler, req):
     route = req.get('action')
     route = route if route in ('login','logout') else 'wifi'
     try:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.load_verify_locations(cafile=str(CERT))
+        ctx = nano_context()
         conn = PinnedNano(str(ip),18443,context=ctx,timeout=4)
         try:
             headers = {k:handler.headers.get(k,'') for k in ('X-Client-ID','X-Camera-Key')}
@@ -93,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
         except ValueError:
             return self.send(400,'参数错误')
+        if json.loads(body).get('action') == 'discover':
+            host = discover()
+            return self.send(200,'success',{'ip':host}) if host else self.send(503,NOT_FOUND)
         if self.headers.get('X-Nano-IP'):
             return direct(self,json.loads(body))
         try:

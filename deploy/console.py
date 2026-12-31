@@ -85,7 +85,11 @@ class Panel(BaseHTTPRequestHandler):
             size = int(h.get('Content-Length', '0'))
             if not 0 < size <= 128:
                 raise ValueError()
-            ip = json.loads(self.rfile.read(size))['ip']
+            req = json.loads(self.rfile.read(size))
+            if req == {'action':'discover'}:
+                host = wifi_bridge.discover()
+                return self.reply(200,host) if host else self.reply(503,wifi_bridge.NOT_FOUND)
+            ip = req['ip']
             if not isinstance(ip, str):
                 raise ValueError()
             self.server.links.change(ip)
