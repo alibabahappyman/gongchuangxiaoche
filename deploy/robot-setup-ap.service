@@ -1,0 +1,15 @@
+[Unit]
+Description=Nano offline Wi-Fi setup for debug mode
+After=NetworkManager.service robot-wifi-tls.service
+Wants=NetworkManager.service robot-wifi-tls.service
+
+[Service]
+Environment=LC_ALL=C
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/yyb_setup_ap.py
+ExecStopPost=/usr/bin/python3 -I /usr/local/lib/yyb_setup_ap.py --cleanup
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

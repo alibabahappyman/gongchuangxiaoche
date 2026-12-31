@@ -21,7 +21,12 @@ cp -p "$bench/nano_cameras.py" /usr/local/lib/yyb_wifi.py "$old/"
 install -m 644 wifi_tls.py /usr/local/lib/yyb_wifi_tls.py
 install -m 644 robot-wifi-tls.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now robot-wifi-tls
+install -m 644 wifi_panel.html /usr/local/lib/yyb_wifi_panel.html
+install -m 644 setup_ap.py /usr/local/lib/yyb_setup_ap.py
+install -m 644 robot-setup-ap.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable robot-wifi-tls robot-setup-ap
+systemctl restart robot-wifi-tls robot-setup-ap
 install -m 644 yyb_wifi.py /usr/local/lib/yyb_wifi.py
 install -m 644 -o jetson -g jetson nano_cameras.py "$bench/"
 systemctl restart robot-camera-bench

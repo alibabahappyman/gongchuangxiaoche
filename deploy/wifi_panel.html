@@ -85,6 +85,7 @@ function render(s){
  if(scanned){
   $('nearby').replaceChildren();
   for(const ap of s.nearby){
+   if(ap.ssid==='Nano-Setup')continue;
    const row=make('div','','row');
    row.append(make('span',ap.ssid,'name'),make('small',ap.signal+'%'),
     ap.psk?button('填入名称',()=>{$('ssid').value=ap.ssid;$('secret').value='';$('secret').focus()}):make('small','非 WPA2 个人热点'));
@@ -127,7 +128,9 @@ function render(s){
   $('saved').append(row);
  }
 }
-const remote=location.origin==='https://8.217.153.127',transport=$('transport');
+const setup=location.origin==='https://192.168.77.1:18443';
+const offlineHelp='公网联系不到 Nano，请检查中转。若车在调试模式且没连 Wi-Fi，等约 1 分钟，连 Nano-Setup 后打开 https://192.168.77.1:18443/ 。';
+const remote=setup||location.origin==='https://8.217.153.127',transport=$('transport');
 let token='', client='', address='', online=false;
 function leave(note='已退出配网'){
  closeEdit();online=false;token=client=address=signature='';scanned=false;
@@ -147,6 +150,7 @@ async function request(action,fields={}){
  const r=await fetch(remote?'/camera/'+route+'/front':'/wifi',{method:'POST',redirect:'error',headers,body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(23000)});
  if(r.status===403&&online&&!legacy&&action!=='logout')leave('登录已失效，请重新登录');
  const j=await r.json().catch(()=>({message:'配网服务未响应，请检查 Nano 和中转连接'}));
+ if(remote&&!setup&&r.status>=500)throw Error(offlineHelp);
  if(!r.ok)throw Error(j.message||'配网请求失败');
  return j.data??j;
 }
@@ -158,12 +162,16 @@ async function call(action,fields={},silent=false){
  try{
   const data=await request(action,fields);
   if(action==='scan')scanned=true;
-  if(action==='add')$('add').reset();
+  if(action==='add'){$('add').reset();signature=''}
+  if(setup&&['connect','add','auto'].includes(action)){
+   $('notice').textContent=data.message+'。连上手机热点后，配网 Wi-Fi 会关闭，请切回有网的网络打开公网调试台。';
+   if(action!=='auto'){setTimeout(()=>call('status',{},true),2500);return;}
+  }
   render(data.saved?data:await request('status'));
   if(!silent||$('notice').dataset.failed)$('notice').textContent=data.message||'';
   delete $('notice').dataset.failed;
  }catch(e){
-  $('notice').textContent=e instanceof TypeError?(remote?'请检查 Nano 公网连接，切换热点后稍等再刷新':'请检查启动脚本及 USB 或局域网连接'):e.message;
+  $('notice').textContent=e instanceof TypeError?(setup?'与 Nano-Setup 连接中断，请在手机热点设备列表确认 Nano 是否连上':remote?offlineHelp:'请检查启动脚本及 USB 或局域网连接'):e.message;
   if(['connect','disconnect'].includes(action))$('notice').textContent+='。若连接中断，请等 Nano 重新联网，或通过 USB 查看状态。';
   $('notice').dataset.failed='1';
   if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
@@ -195,12 +203,13 @@ $('reload').onclick=()=>members();
 $('auth').hidden=teamOnly;
 if(teamOnly&&!remote)members();
 else{
+if(setup){transport.querySelector('[value=public]').textContent='离线配网';$('mode').nextElementSibling.textContent='请开 2.4 GHz 手机热点。保存后保持热点开启，Nano 获取地址后会关闭 Nano-Setup。若未连上，请重新扫描或修改密码。'}
 for(const opt of [...transport.options])if(remote!==(opt.value==='public'))opt.remove();
 transport.onchange=()=>{
  const legacy=transport.value==='legacy';
  $('ipbox').hidden=transport.value!=='lan';$('address').required=!$('ipbox').hidden;
  for(const id of ['user','pass']){$(id).disabled=legacy;$(id).parentElement.hidden=legacy}
- $('hint').textContent=legacy?'仅限已配置免密 SSH 的管理员电脑。':remote?'Nano 需要已联网，使用视觉或电控账号登录。':'使用团队账号，USB 无需热点。局域网请填 Nano 的 Wi-Fi 地址。';
+ $('hint').textContent=legacy?'仅限已配置免密 SSH 的管理员电脑。':setup?'已直连 Nano，请用视觉或电控账号登录。':remote?'使用视觉或电控账号登录。Nano 离线时，调试模式下可在车旁连接 Nano-Setup，打开 https://192.168.77.1:18443/ 。':'使用团队账号，USB 无需热点。局域网请填 Nano 的 Wi-Fi 地址。';
 };
 transport.onchange();
 $('signin').onsubmit=async e=>{
@@ -219,7 +228,7 @@ $('signin').onsubmit=async e=>{
   if(!Array.isArray(data.saved))throw Error('车端配网服务需要更新');
   render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
   $('hint').textContent=transport.selectedOptions[0].textContent+' · '+(token?$('user').value:'管理员');
- }catch(err){if(token)request('logout').catch(()=>{});leave(err.message)}
+ }catch(err){if(token)request('logout').catch(()=>{});leave(remote&&!setup&&(err instanceof TypeError||err.name==='TimeoutError')?offlineHelp:err.message)}
  finally{$('pass').value='';busy=false;$('login').disabled=transport.disabled=false}
 };
 $('logout').onclick=()=>{if(busy)return;if(token)request('logout').catch(()=>{});leave()};

@@ -9,7 +9,27 @@ from socketserver import ThreadingMixIn
 ROUTES = ('/camera/login/front','/camera/logout/front','/camera/wifi/front')
 
 
+SETUP_HOST = '192.168.77.1:18443'
+
+
 class Handler(BaseHTTPRequestHandler):
+    def local_panel(self):
+        return (self.connection.getsockname()[0] == '192.168.77.1'
+                and self.headers.get('Host') == SETUP_HOST)
+
+    def do_GET(self):
+        if self.path != '/' or not self.local_panel():
+            return self.send_error(404)
+        with open('/usr/local/lib/yyb_wifi_panel.html', 'rb') as page:
+            data = page.read()
+        self.send_response(200)
+        self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
     def setup(self):
         self.request.settimeout(8)
         self.request = self.server.context.wrap_socket(self.request,server_side=True)
@@ -19,6 +39,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if self.connection.getsockname()[0] == '192.168.77.1' and (
+                not self.local_panel() or self.headers.get('Origin') != 'https://' + SETUP_HOST):
+            return self.send_error(403)
         if self.path not in ROUTES or self.headers.get_content_type() != 'application/json':
             return self.send_error(404)
         try:
