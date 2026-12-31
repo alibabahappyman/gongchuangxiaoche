@@ -99,6 +99,9 @@ function offlineLost(lost){
  for(const id of ['saved','nearby','add'])$(id).inert=lost;
  $('scan').disabled=lost;
 }
+function connectButton(p,connected){
+ return button('连接',()=>{if(!connected||confirm('切换到「'+p.ssid+'」可能中断公网和局域网连接，继续？'))call('connect',{uuid:p.uuid})},'primary');
+}
 function render(s){
  offlineLost(false);
  $('mode').textContent='视觉 · '+({match:'比赛模式',debug:'调试模式',starting:'启动中',conflict:'服务冲突',off:'未运行'}[s.vision]||'状态未知')+(s.bootMode?' · 下次上电：'+({match:'比赛模式',debug:'调试模式'}[s.bootMode]||'未配置'):'');
@@ -114,8 +117,18 @@ function render(s){
   for(const ap of s.nearby){
    if(ap.ssid==='Nano-Setup')continue;
    const row=make('div','','row');
-   row.append(make('span',ap.ssid,'name'),make('small',ap.signal+'%'),
-    ap.psk?button('填入名称',()=>{$('ssid').value=ap.ssid;$('secret').value='';$('secret').focus()}):make('small','非 WPA2 个人热点'));
+   const matches=s.saved.filter(p=>p.ssid===ap.ssid);
+   const stored=matches.find(p=>p.current)||matches[0];
+   row.append(make('span',ap.ssid,'name'),make('small',ap.signal+'%'));
+   if(stored?.current)row.append(make('small',phase));
+   else if(readOnly)row.append(make('small','仅查看'));
+   else if(matches.length>1)row.append(make('small','同名记录，请在下方选择'));
+   else if(stored)row.append(connectButton(stored,s.connected));
+   else if(ap.psk)row.append(button('输入密码',()=>{
+    $('ssid').value=ap.ssid;$('secret').value='';$('secret').focus();
+    $('add').scrollIntoView({block:'nearest'});
+   },'primary'));
+   else row.append(make('small','非 WPA2 个人热点'));
    $('nearby').append(row);
   }
   if(!$('nearby').childElementCount)$('nearby').textContent='暂未扫描到热点，可手动填写名称';
@@ -144,7 +157,7 @@ function render(s){
    if(confirm('断开「'+p.ssid+'」并关闭它的自动连接？密码会保留。'+
     (fallback?'Nano 会尝试其他已保存的自动连接热点。':'暂未检测到其他可自动连接的热点，Nano 可能离线。')+
     '公网和局域网连接可能中断，必要时请用 USB 恢复。'))call('disconnect',{uuid:p.uuid});
-  },'danger'):button('连接',()=>{if(!s.connected||confirm('切换到「'+p.ssid+'」可能中断公网和局域网连接，继续？'))call('connect',{uuid:p.uuid})},'primary');
+  },'danger'):connectButton(p,s.connected);
   const change=button('修改密码',()=>{
    modal.dataset.uuid=p.uuid;$('editTitle').textContent='修改密码 · '+p.ssid;modal.showModal();
   });
@@ -176,7 +189,7 @@ async function chooseLocal(){
  active=address===routes.usb?'usb':address===routes.offline?'offline':'lan';
 }
 function leave(note='已退出配网'){
- offlineLost(false);closeEdit();online=false;token=client=address=signature='';scanned=false;
+ offlineLost(false);closeEdit();online=false;$('scan').textContent='扫描附近热点';token=client=address=signature='';scanned=false;
  $('network').hidden=$('logout').hidden=true;$('signin').hidden=false;
  $('signin').style.display='';$('add').reset();$('pass').value='';
  for(const id of ['saved','nearby','notice','ecs','now','mode'])$(id).replaceChildren();
@@ -204,7 +217,7 @@ async function request(action,fields={}){
 async function call(action,fields={},silent=false){
  if(busy){if(!silent)$('notice').textContent='正在读取，请稍后重试';return}
  busy=true;
- if(!silent)$('saved').inert=true;
+ if(!silent)$('nearby').inert=$('saved').inert=true;
  if(!silent)$('notice').textContent=action==='scan'?'正在扫描…':'处理中…';
  try{
   const data=await request(action,fields);
@@ -219,13 +232,14 @@ async function call(action,fields={},silent=false){
   delete $('notice').dataset.failed;
  }catch(e){
   $('notice').textContent=e instanceof TypeError?(setup||active==='offline'?'与 Nano-Setup 连接中断，请在手机热点设备列表确认 Nano 是否连上':active==='public'?offlineHelp:'请检查启动脚本及 USB 或局域网连接'):e.message;
+  if(action==='scan'&&online&&$('lost').hidden&&e.status===409)$('notice').textContent+='。下方保留上次结果。';
   if(['connect','disconnect'].includes(action))$('notice').textContent+='。若连接中断，请等 Nano 重新联网，或通过 USB 查看状态。';
   $('notice').dataset.failed='1';
   if(online&&(setup||active==='offline')&&(e.status>=500||e instanceof TypeError||e.name==='TimeoutError')){
    closeEdit();offlineLost(true);$('mode').textContent='离线配网连接中断';$('now').textContent='等待重新连接';$('ecs').textContent='';
    $('notice').textContent='暂时无法读取实时状态，未确认手机热点连接结果。';
   }else if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
- }finally{busy=false;$('saved').inert=!$('lost').hidden}
+ }finally{busy=false;$('nearby').inert=$('saved').inert=!$('lost').hidden}
 }
 async function members(op='list',slot,name){
  if(busy)return;
@@ -337,6 +351,10 @@ $('signin').onsubmit=async e=>{
   if(active==='lan')try{localStorage.setItem('lastNanoWifiIP',address)}catch{}
   scanned=setup||active==='offline';$('advanced').hidden=$('localHelp').hidden=true;$('offlineHelp').hidden=true;render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
   $('hint').textContent=labels[active]+' · '+(token?$('user').value:'管理员');
+  if(scanned&&data.vision==='debug'){
+   $('scan').textContent='重新扫描';
+   queueMicrotask(()=>{if(online&&!busy)call('scan')});
+  }
  }catch(err){
   if(token)request('logout').catch(()=>{});
   const localFailed=!$('localHelp').hidden||(remote&&!setup&&active!=='public'&&err instanceof TypeError);

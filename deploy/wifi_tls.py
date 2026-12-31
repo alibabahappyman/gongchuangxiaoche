@@ -1,6 +1,7 @@
 """Nano local TLS endpoint. Only forward team login, logout and Wi-Fi requests."""
 import ipaddress
 import ssl
+import sys
 import threading
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,6 +21,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != '/' or not self.local_panel():
             return self.send_error(404)
+        print('Nano-Setup page requested', file=sys.stderr, flush=True)
         with open('/usr/local/lib/yyb_wifi_panel.html', 'rb') as page:
             data = page.read()
         self.send_response(200)
@@ -85,7 +87,11 @@ class Server(ThreadingMixIn,HTTPServer):
             self.slots.release()
 
     def handle_error(self,request,address):
-        pass
+        # Log failure class only. Never log headers, Wi-Fi credentials or sessions.
+        err = sys.exc_info()[1]
+        print('WiFi HTTPS request failed:', type(err).__name__,
+              getattr(err, 'reason', '') if isinstance(err, ssl.SSLError) else '',
+              file=sys.stderr, flush=True)
 
 
 if __name__=='__main__':
