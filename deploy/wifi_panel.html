@@ -25,12 +25,17 @@ dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-con
 <section id="auth">
 <h3>团队配网</h3>
 <form id="signin">
-<label>连接方式<select id="transport"><option value="usb">USB 直连</option><option value="lan">局域网</option><option value="public">公网</option><option value="legacy">管理员 SSH（旧版）</option></select></label>
+<label>连接方式<select id="transport"><option value="usb">USB 直连</option><option value="offline">离线配网 · Nano-Setup</option><option value="lan">局域网（已连同一热点）</option><option value="public">公网</option><option value="legacy">管理员 SSH（旧版）</option></select></label>
 <label id="ipbox" hidden>Nano IPv4<input id="address" placeholder="如 192.168.1.23"></label>
 <button type="button" hidden id="findNano">自动发现 Nano</button>
 <label>团队账号<input id="user" autocomplete="username" required></label>
 <label>登录密码<input id="pass" type="password" autocomplete="current-password" required></label>
 <button class="primary" id="login">登录配网</button></form>
+<div id="offlineHelp" hidden style="margin-top:10px;padding:10px;border-left:3px solid #56d8e3;background:#14273f">
+<strong>Nano 还没联网？</strong> 已接数据线可直接选「USB 直连」。无线配网请按以下步骤操作。
+<p>① 调试模式下等约 1 分钟，在电脑 Wi-Fi 列表连接 <b>Nano-Setup</b>，密码向视觉负责人领取。提示无互联网时保持连接。</p>
+<p>② 回到这里选「离线配网」，用团队账号登录。扫描并保存手机的 2.4 GHz 热点，连上后配网 Wi-Fi 会关闭。</p>
+<button type="button" id="useSetup">切到离线配网</button></div>
 <p id="hint" role="status"></p>
 <button id="logout" hidden>退出配网</button>
 </section>
@@ -138,7 +143,7 @@ function leave(note='已退出配网'){
  $('network').hidden=$('logout').hidden=true;$('signin').hidden=false;
  $('signin').style.display='';$('add').reset();$('pass').value='';
  for(const id of ['saved','nearby','notice','ecs','now','mode'])$(id).replaceChildren();
- $('hint').textContent=note;
+ transport.onchange();$('hint').textContent=note;
 }
 async function request(action,fields={}){
  const legacy=teamOnly||transport.value==='legacy';
@@ -164,7 +169,7 @@ async function call(action,fields={},silent=false){
   const data=await request(action,fields);
   if(action==='scan')scanned=true;
   if(action==='add'){$('add').reset();signature=''}
-  if(setup&&['connect','add','auto'].includes(action)){
+  if((setup||transport.value==='offline')&&['connect','add','auto'].includes(action)){
    $('notice').textContent=data.message+'。连上手机热点后，配网 Wi-Fi 会关闭，请切回有网的网络打开公网调试台。';
    if(action!=='auto'){setTimeout(()=>call('status',{},true),2500);return;}
   }
@@ -172,7 +177,7 @@ async function call(action,fields={},silent=false){
   if(!silent||$('notice').dataset.failed)$('notice').textContent=data.message||'';
   delete $('notice').dataset.failed;
  }catch(e){
-  $('notice').textContent=e instanceof TypeError?(setup?'与 Nano-Setup 连接中断，请在手机热点设备列表确认 Nano 是否连上':remote?offlineHelp:'请检查启动脚本及 USB 或局域网连接'):e.message;
+  $('notice').textContent=e instanceof TypeError?(setup||transport.value==='offline'?'与 Nano-Setup 连接中断，请在手机热点设备列表确认 Nano 是否连上':remote?offlineHelp:'请检查启动脚本及 USB 或局域网连接'):e.message;
   if(['connect','disconnect'].includes(action))$('notice').textContent+='。若连接中断，请等 Nano 重新联网，或通过 USB 查看状态。';
   $('notice').dataset.failed='1';
   if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
@@ -217,16 +222,20 @@ findNano.onclick=async()=>{
   if(!r.ok||!j.data?.ip)throw Error(j.message||'请重启启动调试台.cmd');
   $('address').value=j.data.ip;
   $('hint').textContent='已验证 Nano · '+j.data.ip+'，请登录配网。';
- }catch(e){$('hint').textContent=e.message+' 可手动填写 IP。'}
+ }catch(e){$('hint').textContent='未发现 Nano。已连同一热点可手填当前 IP，未联网请用上方离线配网或 USB 直连。'}
  finally{busy=false;findNano.disabled=transport.disabled=$('login').disabled=$('address').disabled=false}
 };
+$('useSetup').onclick=()=>{if(!busy){transport.value='offline';transport.onchange()}};
 transport.onchange=()=>{
+ const offline=transport.value==='offline';
+ $('offlineHelp').hidden=!offline&&transport.value!=='lan';
+ $('useSetup').hidden=offline;
  const legacy=transport.value==='legacy';
  findNano.hidden=transport.value!=='lan';
  if(!findNano.hidden&&!$('address').value)try{$('address').value=localStorage.getItem('lastNanoWifiIP')||''}catch{}
  $('ipbox').hidden=transport.value!=='lan';$('address').required=!$('ipbox').hidden;
  for(const id of ['user','pass']){$(id).disabled=legacy;$(id).parentElement.hidden=legacy}
- $('hint').textContent=legacy?'仅限已配置免密 SSH 的管理员电脑。':setup?'已直连 Nano，请用视觉或电控账号登录。':remote?'使用视觉或电控账号登录。Nano 离线时，调试模式下可在车旁连接 Nano-Setup，打开 https://192.168.77.1:18443/ 。':'使用团队账号，USB 无需热点。局域网可自动发现或手填。换热点后请重新发现，历史地址可能已变。';
+ $('hint').textContent=offline?'请先在电脑 Wi-Fi 中连接 Nano-Setup，再登录。无需填写 IP。':legacy?'仅限已配置免密 SSH 的管理员电脑。':setup?'已直连 Nano，请用视觉或电控账号登录。':remote?'使用视觉或电控账号登录。Nano 离线时，调试模式下可在车旁连接 Nano-Setup，打开 https://192.168.77.1:18443/ 。':'使用团队账号，USB 无需热点。局域网可自动发现或手填。换热点后请重新发现，历史地址可能已变。';
 };
 transport.onchange();
 $('address').oninput=()=>{$('hint').textContent='请确认当前热点下的 Nano 地址。'};
@@ -234,7 +243,7 @@ $('signin').onsubmit=async e=>{
  e.preventDefault();if(busy)return;
  busy=true;findNano.disabled=$('login').disabled=transport.disabled=true;
  $('hint').textContent='正在连接 Nano…';
- address=transport.value==='usb'?'192.168.55.1':$('address').value.trim();
+ address=transport.value==='offline'?'192.168.77.1':transport.value==='usb'?'192.168.55.1':$('address').value.trim();
  try{
   if(transport.value!=='legacy'){
    client=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -245,7 +254,7 @@ $('signin').onsubmit=async e=>{
   const data=await request('status');
   if(!Array.isArray(data.saved))throw Error('车端配网服务需要更新');
   if(transport.value==='lan')try{localStorage.setItem('lastNanoWifiIP',address)}catch{}
-  render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
+  $('offlineHelp').hidden=true;render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
   $('hint').textContent=transport.selectedOptions[0].textContent+' · '+(token?$('user').value:'管理员');
  }catch(err){if(token)request('logout').catch(()=>{});leave(remote&&!setup&&(err instanceof TypeError||err.name==='TimeoutError')?offlineHelp:err.message)}
  finally{$('pass').value='';busy=false;findNano.disabled=$('login').disabled=transport.disabled=false}

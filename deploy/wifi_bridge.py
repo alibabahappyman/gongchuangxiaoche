@@ -83,6 +83,8 @@ def direct(handler, req):
         try:
             headers = {k:handler.headers.get(k,'') for k in ('X-Client-ID','X-Camera-Key')}
             headers['Content-Type']='application/json'
+            if str(ip) == '192.168.77.1':
+                headers['Origin'] = 'https://192.168.77.1:18443'
             conn.request('POST','/camera/'+route+'/front',json.dumps(req,ensure_ascii=False).encode(),headers)
             response = conn.getresponse()
             result = json.loads(response.read())
@@ -92,6 +94,8 @@ def direct(handler, req):
     except ssl.SSLError:
         return handler.send(502,'Nano 证书未通过校验，请核对车端证书和系统时间')
     except (OSError,HTTPException,ValueError):
+        if str(ip) == '192.168.77.1':
+            return handler.send(503,'请在电脑 Wi-Fi 中连接 Nano-Setup，保持连接后重试，或用 USB 直连')
         return handler.send(503,'无法连接 Nano 配网服务，请检查 USB 网卡或局域网 IP 和车端服务')
 
 
