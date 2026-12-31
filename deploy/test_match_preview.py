@@ -1,4 +1,5 @@
 """Offline tests for the authenticated match preview. No devices or sockets."""
+import http.client
 import io
 import sys
 import unittest
@@ -16,9 +17,6 @@ class MatchPreview(unittest.TestCase):
         self.h.headers = {}
         self.h.wfile = io.BytesIO()
         self.conn = MagicMock()
-        self.src = self.conn.return_value.getresponse.return_value.__enter__.return_value
-        self.src.status = 200
-        self.src.get_content_type.return_value = 'multipart/x-mixed-replace'
         for ctx in (patch('http.client.HTTPConnection', self.conn),
                     patch.object(nano, 'vision_mode', return_value='match'),
                     patch.object(nano, 'team', Mock(), create=True),
@@ -29,9 +27,13 @@ class MatchPreview(unittest.TestCase):
     def test_frames(self):
         jpeg = b'\xff\xd8test\xff\xd9'
         part = b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 8\r\n\r\n'+jpeg+b'\r\n'
-        src = io.BytesIO(part*2+part[:-6])
-        self.src.read.side_effect = src.read
-        self.src.readline.side_effect = src.readline
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(
+            b'HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n'
+            + part*2 + part[:-6])
+        response = http.client.HTTPResponse(sock)
+        response.begin()
+        self.conn.return_value.getresponse.return_value = response
         nano.Handler.match_stream(self.h, b'test')
         self.assertEqual(self.h.wfile.getvalue(), (struct.pack('>I',8)+jpeg)*2)
         self.conn.return_value.close.assert_called_once()

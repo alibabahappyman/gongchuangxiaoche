@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn.request('GET','/')
             with conn.getresponse() as src:
-                if src.status != 200 or src.get_content_type() != 'multipart/x-mixed-replace':
+                if src.status != 200 or src.headers.get_content_type() != 'multipart/x-mixed-replace':
                     return self.reply({},503)
                 self.connection.settimeout(5)
                 self.send_response(200)
