@@ -48,7 +48,8 @@ def profiles():
             continue
         result[str(info['uuid'])] = dict(ssid=name(c[WIFI]['ssid']),
             priority=int(info.get('autoconnect-priority', 0)),
-            auto=bool(info.get('autoconnect', True)), path=str(path))
+            auto=bool(info.get('autoconnect', True)), path=str(path),
+            editable=c.get(SEC, {}).get('key-mgmt') == 'wpa-psk')
     return result
 
 
@@ -323,6 +324,12 @@ def manage_team(req):
                                             for k,v in rows.items()})
 
 
+def set_auto(uid, enabled):
+    if run('nmcli','con','modify','uuid',uid,'connection.autoconnect',
+           'yes' if enabled else 'no').returncode:
+        raise Problem('自动连接设置未保存，请刷新检查')
+
+
 def handle(req):
     action = req.get('action')
     if action == 'team':
@@ -335,14 +342,16 @@ def handle(req):
     priority = req.get('priority')
     if action in ('add','priority') and (type(priority)!=int or not -999<=priority<=999):
         raise Problem('优先级应为 -999 到 999 的整数')
-    if action == 'add':
-        ssid, password = req.get('ssid'), req.get('password')
-        if not isinstance(ssid,str) or not 1<=len(ssid.encode())<=32 or any(ord(c)<32 for c in ssid):
-            raise Problem('热点名需要 1 至 32 个字节')
+    if action in ('add', 'password'):
+        password = req.get('password')
         if not isinstance(password,str) or not 8<=len(password)<=63 or not all(32<=ord(c)<=126 for c in password):
             raise Problem('请使用 8 至 63 位英文、数字或可打印符号的 WPA2 密码')
+    if action == 'add':
+        ssid = req.get('ssid')
+        if not isinstance(ssid,str) or not 1<=len(ssid.encode())<=32 or any(ord(c)<32 for c in ssid):
+            raise Problem('热点名需要 1 至 32 个字节')
         if any(p['ssid']==ssid for p in saved.values()):
-            raise Problem('同名热点已保存。更换密码请先删除该热点再添加')
+            raise Problem('同名热点已保存。请在已保存热点中修改密码')
         profile = {
           'connection': {'id':ssid,'uuid':str(uuid.uuid4()),'type':WIFI,
                          'interface-name':'wlan0','autoconnect':dbus.Boolean(True),
@@ -355,8 +364,36 @@ def handle(req):
     uid = req.get('uuid')
     if not isinstance(uid,str) or uid not in saved:
         raise Problem('未找到该热点，请刷新')
+    if action == 'password':
+        profile = interface(saved[uid]['path'], '.Settings.Connection')
+        config = profile.GetSettings()
+        if config.get(SEC, {}).get('key-mgmt') != 'wpa-psk':
+            raise Problem('仅支持修改 WPA2 个人热点密码')
+        config[SEC]['psk'] = dbus.String(password)
+        config[SEC]['psk-flags'] = dbus.UInt32(0)
+        profile.Update(config)
+        return {'message':'已更新 Nano 保存的密码，下次连接时验证。手机热点密码不会改变'}
+    if action == 'auto':
+        enabled = req.get('enabled')
+        if type(enabled) is not bool:
+            raise Problem('自动连接设置无效')
+        set_auto(uid, enabled)
+        return {'message':'已开启自动连接' if enabled else '已关闭自动连接，当前连接保持不变'}
+    if action == 'disconnect':
+        active = props(device,'.Device')['ActiveConnection']
+        if active == '/' or str(props(active,'.Connection.Active')['Uuid']) != uid:
+            raise Problem('当前热点已变化，请刷新')
+        if saved[uid]['auto']:
+            set_auto(uid, False)
+        try:
+            manager.DeactivateConnection(active)
+        except dbus.DBusException:
+            if saved[uid]['auto']:
+                set_auto(uid, True)
+            raise Problem('断开未确认，请刷新查看网络状态')
+        return {'message':'已请求断开，密码已保留。该热点已设为仅手动连接'}
     if action == 'priority':
-        if run('nmcli','con','modify','uuid',uid,'connection.autoconnect','yes',
+        if run('nmcli','con','modify','uuid',uid,
                'connection.autoconnect-priority',str(priority)).returncode:
             raise Problem('优先级保存失败')
         return {'message':'优先级已保存，下次自动选网时生效'}

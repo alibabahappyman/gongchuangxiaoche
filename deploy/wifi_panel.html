@@ -9,6 +9,15 @@ button{cursor:pointer}button:hover{border-color:#56dddd}button:disabled{opacity:
 .primary{background:#56d8e3;color:#071e34;font-weight:bold}.danger{color:#ffbdb5}
 small,p{color:#adc7dd}p{margin:6px 0}#notice,#now{color:#65ebdc}#notice{min-height:22px}#now{flex:1;min-width:200px;overflow-wrap:anywhere}
 #nearby{max-height:155px;overflow:auto}label{display:grid;gap:3px}form{align-items:end}#secret{width:190px}
+#saved .profile{margin:10px 0;padding:12px;border:1px solid #304967;border-radius:12px;background:#14273f}
+#saved .current{border-color:#459caa}#saved .row{padding:0;border:0}
+#saved .actions{margin-top:10px}#saved .toggle{display:flex;align-items:center;gap:6px;cursor:pointer}
+input[type=checkbox]{accent-color:#55dace;width:18px;height:18px}
+#saved .priority{display:flex;align-items:center;gap:6px;color:#adc7dd}
+dialog{background:#152941;color:inherit;border:1px solid #456580;border-radius:14px;width:min(360px,92vw);box-sizing:border-box}
+dialog::backdrop{background:#020c19bb}dialog form{display:grid}dialog input{width:100%;box-sizing:border-box}
+dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-content:end;gap:10px;margin-top:8px}
+@media(max-width:540px){#saved .name{flex-basis:100%}#saved .actions{gap:6px}#saved button{padding:7px 9px}}
 </style>
 <section id="team" hidden><h3>团队成员管理 · 管理员 USB 直连</h3>
 <p>电控可申请接管和切换视觉模式。普通观看者仅可查看。重置后请在「查看相机访问码.cmd」按编号取码。</p>
@@ -34,8 +43,14 @@ small,p{color:#adc7dd}p{margin:6px 0}#notice,#now{color:#65ebdc}#notice{min-heig
 <label>优先级<input type="number" min="-999" max="999" value="0" required id="priority"></label>
 <button class="primary">保存并自动连接</button></form>
 <h3>已保存热点</h3><div id="saved"></div>
-<p>数字越大越优先，0 也会自动连接。同分时通常优先最近连过的热点，连接时间相同则顺序不确定。当前连接正常时不会主动抢切。热点断开后，Nano 会尝试其他已保存的可用网络。切换网络可能短暂中断公网画面。</p>
-</section><script>
+<p>数字越大越优先，仅开启自动连接的热点参与选网，优先级可以为 0。同分时通常优先最近连过的热点，连接时间相同则顺序不确定。当前连接正常时不会主动抢切。手动断开会保留密码并关闭该热点的自动连接。Nano 会尝试其他可自动连接的热点。切换网络可能短暂中断公网画面。</p>
+</section>
+<dialog id="edit"><form id="change">
+<h3 id="editTitle"></h3><p>仅更新 Nano 保存的密码，下次连接时生效。不会更改手机设置。</p>
+<label>新密码<input id="newPass" type="password" required minlength="8" maxlength="63" autocomplete="new-password" autofocus></label>
+<label>再次输入<input id="repeatPass" type="password" required minlength="8" maxlength="63" autocomplete="new-password"></label>
+<footer><button type="button" id="cancelEdit">取消</button><button class="primary">保存密码</button></footer>
+</form></dialog><script>
 const $=id=>document.getElementById(id);
 let busy=false, signature='', scanned=false;
 function make(tag,text,cls=''){
@@ -44,6 +59,20 @@ function make(tag,text,cls=''){
 function button(text,fn,cls=''){
  const el=make('button',text,cls);el.onclick=fn;return el;
 }
+const modal=$('edit');
+function closeEdit(){modal.close();$('change').reset();$('repeatPass').setCustomValidity('');delete modal.dataset.uuid}
+$('cancelEdit').onclick=closeEdit;
+modal.oncancel=e=>{e.preventDefault();closeEdit()};
+$('repeatPass').oninput=$('newPass').oninput=()=>$('repeatPass').setCustomValidity('');
+$('change').onsubmit=e=>{
+ e.preventDefault();
+ if(busy)return;
+ if($('newPass').value!==$('repeatPass').value){
+  $('repeatPass').setCustomValidity('两次输入不一致');$('repeatPass').reportValidity();return;
+ }
+ const uuid=modal.dataset.uuid,password=$('newPass').value;
+ closeEdit();call('password',{uuid,password});
+};
 function render(s){
  $('mode').textContent='视觉 · '+({match:'比赛模式',debug:'调试模式',starting:'启动中',conflict:'服务冲突',off:'未运行'}[s.vision]||'状态未知')+(s.bootMode?' · 下次上电：'+({match:'比赛模式',debug:'调试模式'}[s.bootMode]||'未配置'):'');
  const phase=s.connected?'已连接':s.state>=40&&s.state<100?'正在连接':s.state===20?'网卡不可用':'未连接';
@@ -63,8 +92,9 @@ function render(s){
   }
   if(!s.nearby.length)$('nearby').textContent='暂未扫描到热点，可手动填写名称';
  }
- if(signature===JSON.stringify([s.saved,readOnly]))return;
- signature=JSON.stringify([s.saved,readOnly]);
+ if(modal.open&&(readOnly||!s.saved.some(p=>p.uuid===modal.dataset.uuid)))closeEdit();
+ if(signature===JSON.stringify([s.saved,readOnly,phase]))return;
+ signature=JSON.stringify([s.saved,readOnly,phase]);
  $('saved').replaceChildren();
  if(!s.saved.length)$('saved').textContent='尚未保存热点';
  for(const p of s.saved){
@@ -73,9 +103,26 @@ function render(s){
   num.setAttribute('aria-label',p.ssid+' 优先级');
   const del=button('删除',()=>{if(confirm('确认从 Nano 删除热点「'+p.ssid+'」和保存的密码？'))call('delete',{uuid:p.uuid})},'danger');
   del.disabled=p.current;
-  row.append(make('strong',p.ssid,'name'),make('small',(p.current?phase+' · ':'')+(p.auto?'自动连接':'仅手动')),num,
-   button('保存优先级',()=>{if(num.reportValidity())call('priority',{uuid:p.uuid,priority:num.valueAsNumber})}),
-   button('连接',()=>{if(!s.connected||confirm('切换到「'+p.ssid+'」可能中断公网画面，继续？'))call('connect',{uuid:p.uuid})}),del);
+  row.className='profile'+(p.current?' current':'');
+  const top=make('div','','row'),actions=make('div','','row actions');
+  const toggle=make('label','','toggle'),box=make('input','');
+  box.type='checkbox';box.checked=p.auto;box.setAttribute('aria-label',p.ssid+' 自动连接');
+  box.onchange=()=>{const enabled=box.checked;box.checked=p.auto;call('auto',{uuid:p.uuid,enabled})};
+  toggle.append(box,'自动连接');
+  const level=make('label','优先级','priority');level.append(num);
+  top.append(make('strong',p.ssid,'name'),make('small',p.current?phase:p.auto?'可自动连接':'仅手动'),toggle);
+  const link=p.current?button('断开',()=>{
+   const fallback=s.saved.some(q=>q.auto&&!q.current&&s.nearby.some(a=>a.ssid===q.ssid));
+   if(confirm('断开「'+p.ssid+'」并关闭它的自动连接？密码会保留。'+
+    (fallback?'Nano 会尝试其他已保存的自动连接热点。':'暂未检测到其他可自动连接的热点，Nano 可能离线。')+
+    '公网和局域网连接可能中断，必要时请用 USB 恢复。'))call('disconnect',{uuid:p.uuid});
+  },'danger'):button('连接',()=>{if(!s.connected||confirm('切换到「'+p.ssid+'」可能中断公网和局域网连接，继续？'))call('connect',{uuid:p.uuid})},'primary');
+  const change=button('修改密码',()=>{
+   modal.dataset.uuid=p.uuid;$('editTitle').textContent='修改密码 · '+p.ssid;modal.showModal();
+  });
+  change.disabled=!p.editable;
+  actions.append(link,change,level,button('保存优先级',()=>{if(num.reportValidity())call('priority',{uuid:p.uuid,priority:num.valueAsNumber})}),del);
+  row.append(top,actions);
   if(readOnly)for(const el of row.querySelectorAll('input,button'))el.disabled=true;
   $('saved').append(row);
  }
@@ -83,7 +130,7 @@ function render(s){
 const remote=location.origin==='https://8.217.153.127',transport=$('transport');
 let token='', client='', address='', online=false;
 function leave(note='已退出配网'){
- online=false;token=client=address=signature='';scanned=false;
+ closeEdit();online=false;token=client=address=signature='';scanned=false;
  $('network').hidden=$('logout').hidden=true;$('signin').hidden=false;
  $('signin').style.display='';$('add').reset();$('pass').value='';
  for(const id of ['saved','nearby','notice','ecs','now','mode'])$(id).replaceChildren();
@@ -106,6 +153,7 @@ async function request(action,fields={}){
 async function call(action,fields={},silent=false){
  if(busy){if(!silent)$('notice').textContent='正在读取，请稍后重试';return}
  busy=true;
+ if(!silent)$('saved').inert=true;
  if(!silent)$('notice').textContent=action==='scan'?'正在扫描…':'处理中…';
  try{
   const data=await request(action,fields);
@@ -116,9 +164,10 @@ async function call(action,fields={},silent=false){
   delete $('notice').dataset.failed;
  }catch(e){
   $('notice').textContent=e instanceof TypeError?(remote?'请检查 Nano 公网连接，切换热点后稍等再刷新':'请检查启动脚本及 USB 或局域网连接'):e.message;
+  if(['connect','disconnect'].includes(action))$('notice').textContent+='。若连接中断，请等 Nano 重新联网，或通过 USB 查看状态。';
   $('notice').dataset.failed='1';
   if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
- }finally{busy=false}
+ }finally{busy=false;$('saved').inert=false}
 }
 async function members(op='list',slot,name){
  if(busy)return;
@@ -177,6 +226,6 @@ $('logout').onclick=()=>{if(busy)return;if(token)request('logout').catch(()=>{})
 $('refresh').onclick=()=>call('status');
 $('scan').onclick=()=>call('scan');
 $('add').onsubmit=e=>{e.preventDefault();call('add',{ssid:$('ssid').value,password:$('secret').value,priority:$('priority').valueAsNumber})};
-setInterval(()=>{if(online&&!document.hidden&&window.innerHeight>0)call('status',{},true)},12000);
+setInterval(()=>{if(online&&!modal.open&&!document.hidden&&window.innerHeight>0)call('status',{},true)},12000);
 }
 </script></html>

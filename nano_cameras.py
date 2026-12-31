@@ -185,7 +185,7 @@ wifi_gate = threading.Lock()
 
 def wifi_request(opts):
     if not isinstance(opts, dict) or opts.get('action') not in (
-            'status','scan','add','priority','connect','delete'):
+            'status','scan','add','priority','connect','delete','disconnect','auto','password'):
         return 400, {'message':'不支持的配网操作'}
     writing = opts['action'] != 'status'
     if writing and not wifi_gate.acquire(False):
