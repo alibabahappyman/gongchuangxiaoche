@@ -1,5 +1,7 @@
 """Camera bench only. Run separately from the competition process."""
 import argparse
+import select
+from collections import deque
 from camera_team import Team
 from camera_accounts import Accounts
 import sqlite3
@@ -18,27 +20,50 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'nano_web_vision'))
-from cameras import Camera, MODES, PROFILES
+from cameras import Camera, MODES, PROFILES, adapt_preview
 from recognize import target_options, COLORS
 
+from vision_probe import Probe
+probe = Probe()
 lock = threading.Lock()
+
+
+def retry_preview(camera, revision):
+    with lock:
+        return adapt_preview(cams, camera, revision)
+
+
+def boot_mode():
+    try:
+        value = Path('/var/lib/yyb-vision/mode').read_text().strip()
+        return value if value in ('debug','match') else 'invalid'
+    except OSError:
+        return 'invalid'
+
+
 def vision_mode():
-    if not managed or Path('/run/yyb-debug-ready').exists():
+    if not managed:
         return 'debug'
     import socket
     try:
         with socket.create_connection(('127.0.0.1',8000),timeout=.2):
-            return 'match'
+            return 'conflict' if Path('/run/yyb-debug-ready').exists() else 'match'
     except OSError:
-        return 'off'
+        return 'debug' if Path('/run/yyb-debug-ready').exists() else 'off'
 
 
 def switch_vision(opts):
     target = opts.get('target')
     if not managed or target not in ('debug','match') or opts.get('stationary') is not True:
         raise ValueError('请先确认小车静止且没有任务运行')
-    if any(c.active for c in cams.values()):
-        raise ValueError('请先关闭全部调试相机，等待释放后再切换')
+    if target=='match':
+        for c in cams.values():
+            c.configure('close',None)
+        deadline = time.monotonic()+3
+        for c in cams.values():
+            with c.cv:
+                if not c.cv.wait_for(lambda: not c.active,timeout=max(0,deadline-time.monotonic())):
+                    raise ValueError('相机尚未释放，未启动比赛程序')
     try:
         result = subprocess.run(['sudo','-n','/usr/bin/python3','-I','/usr/local/lib/yyb_wifi.py'],
                                 input=json.dumps(dict(action='vision',target=target,stationary=True)).encode(),
@@ -109,6 +134,78 @@ def page():
             +panel+'</main><script>'+script).encode()
 
 
+class UploadWindow:
+    """Bound frames across the whole SSH tunnel, including its internal buffers."""
+    def __init__(self, depth=3):
+        self.depth = depth
+        self.pending = deque()
+        self.interval = .08
+        self.next_send = 0
+        self.rtt = None
+
+    def acknowledged(self, now):
+        sample = now - self.pending.popleft()
+        self.rtt = sample if self.rtt is None else .75*self.rtt + .25*sample
+        # Reserve one slot for jitter. Drop stale inputs before encoding.
+        # Back off before a shared tunnel fills up with three simultaneous feeds.
+        budget = self.depth - 1
+        if self.rtt > .35:
+            budget = min(budget, 2 if self.rtt < .65 else 1)
+        target = min(.8, max(.04, self.rtt/budget))
+        weight = .55 if target > self.interval else .16
+        self.interval += weight*(target-self.interval)
+
+    def ready(self, sock):
+        while True:
+            now = time.monotonic()
+            delay = max(0, self.next_send-now)
+            if not self.pending:
+                time.sleep(delay)
+                return True
+            remaining = 3.5-(now-self.pending[0])
+            if remaining <= 0:
+                return False
+            full = len(self.pending) >= self.depth
+            if not select.select([sock], [], [], remaining if full else min(delay, remaining))[0]:
+                if not full and time.monotonic() >= self.next_send:
+                    return True
+                continue
+            if sock.recv(1) != b'+':
+                return False
+            self.acknowledged(time.monotonic())
+
+    def sent(self):
+        now = time.monotonic()
+        self.pending.append(now)
+        self.next_send = now+self.interval
+
+
+wifi_gate = threading.Lock()
+
+
+def wifi_request(opts):
+    if not isinstance(opts, dict) or opts.get('action') not in (
+            'status','scan','add','priority','connect','delete'):
+        return 400, {'message':'不支持的配网操作'}
+    writing = opts['action'] != 'status'
+    if writing and not wifi_gate.acquire(False):
+        return 409, {'message':'正在处理其他配网请求，请稍后重试'}
+    try:
+        with lock:
+            if opts['action'] != 'status' and (vision_mode() != 'debug' or probe.active()):
+                return 409, {'message':'仅空闲调试模式允许扫描或修改热点'}
+        proc = subprocess.run(['sudo','-n','/usr/bin/python3','-I','/usr/local/lib/yyb_wifi.py'],
+                              input=json.dumps(opts).encode(), stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=16, check=True)
+        reply = json.loads(proc.stdout.decode())
+        return reply['code'], reply
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        return 503, {'message':'车端配网程序不可用，请检查服务与授权'}
+    finally:
+        if writing:
+            wifi_gate.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -131,9 +228,114 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(page())
         self.reply({},404)
 
+    def match_stream(self, supplied):
+        # Read the existing MJPEG preview only. Never acquire a camera.
+        import http.client
+        if vision_mode() != 'match':
+            return self.reply({},409)
+        conn = http.client.HTTPConnection('127.0.0.1',8000,timeout=4)
+        self.close_connection = True
+        try:
+            conn.request('GET','/')
+            with conn.getresponse() as src:
+                if src.status != 200 or src.get_content_type() != 'multipart/x-mixed-replace':
+                    return self.reply({},503)
+                self.connection.settimeout(5)
+                self.send_response(200)
+                self.send_header('Content-Type','application/octet-stream')
+                self.send_header('Cache-Control','no-store, no-transform')
+                self.send_header('Connection','close')
+                self.end_headers()
+                checked = 0
+                while True:
+                    boundary = src.readline(128)
+                    if boundary in (b'\r\n',b'\n'):
+                        continue
+                    if not boundary.startswith(b'--'):
+                        return
+                    headers = http.client.parse_headers(src)
+                    size = int(headers.get('Content-Length','0'))
+                    if not 0 < size <= 4194304:
+                        return
+                    data = src.read(size)
+                    if len(data) != size or not data.startswith(b'\xff\xd8'):
+                        return
+                    if time.monotonic() >= checked:
+                        with lock:
+                            team.refresh()
+                            if not self.identify(supplied) or Path('/run/yyb-debug-ready').exists():
+                                return
+                        checked = time.monotonic()+1
+                    self.wfile.write(struct.pack('>I',size)+data)
+                    if self.headers.get('X-Preview-Fps') == '5':
+                        time.sleep(.1)
+        except (OSError, ValueError, http.client.HTTPException):
+            return
+        finally:
+            conn.close()
+
+    def hd_stream(self, cam, marked, supplied):
+        from hd_encoder import Encoder, slots
+        if not slots.acquire(False):
+            return self.reply({},503)
+        encoder = prev = None
+        window = UploadWindow(4) if self.headers.get('X-Relay-Window')=='ack-v1' else None
+        self.close_connection = True
+        try:
+            rev = cam.rev
+            due = 0
+            while not window or window.ready(self.connection):
+                time.sleep(max(0, due-time.monotonic()))
+                with cam.cv:
+                    cam.cv.wait_for(lambda: not cam.active or cam.rev!=rev or
+                                    (cam.marked if marked else cam.latest) is not prev, timeout=3)
+                    image = cam.marked if marked else cam.latest
+                    if not cam.active or cam.rev!=rev or cam.profile!='hd' or image is None or image is prev:
+                        return
+                    prev = image
+                due = time.monotonic()+1/12
+                if encoder is None:
+                    encoder = Encoder(image)
+                stamp = int(time.time()*1000)
+                data = encoder.encode(image)
+                with lock:
+                    team.refresh()
+                    if not self.identify(supplied):
+                        return
+                if encoder.seq==1:
+                    self.send_response(200)
+                    self.send_header('X-Preview-Codec','avc1-annexb')
+                    self.send_header('X-Frame-Time','ms')
+                    if window:
+                        self.send_header('X-Relay-Window','ack-v1')
+                    self.send_header('Content-Type','application/octet-stream')
+                    self.send_header('Connection','close')
+                    self.send_header('Cache-Control','no-store, no-transform')
+                    self.send_header('X-Accel-Buffering','no')
+                    self.end_headers()
+                if window:
+                    window.sent()
+                self.wfile.write(struct.pack('>IQI',len(data)+4,stamp,encoder.seq)+data)
+        except OSError:
+            pass
+        except Exception as exc:
+            print('HD encoder unavailable:',type(exc).__name__,str(exc)[:120],flush=True)
+        finally:
+            try:
+                if encoder is not None:
+                    encoder.close()
+            finally:
+                slots.release()
+
     def stream(self,cam,marked,supplied):
         self.connection.settimeout(5)
+        window = UploadWindow() if self.headers.get('X-Relay-Window') == 'ack-v1' else None
+        timed = window or self.headers.get('X-Frame-Time') == 'ms'
         self.send_response(200)
+        if window:
+            self.send_header('X-Relay-Window','ack-v1')
+        if timed:
+            self.send_header('X-Frame-Time','ms')
         self.send_header('Content-Type','application/octet-stream')
         self.send_header('Connection','close')
         self.send_header('Cache-Control','no-store, no-transform')
@@ -144,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         slow = self.headers.get('X-Preview-Fps') == '5'
         cam.subscribe(marked, 1)
         try:
-            while True:
+            while window is None or window.ready(self.connection):
                 with cam.cv:
                     cam.cv.wait_for(lambda: not cam.active or cam.jpeg.get(marked) is not prev,timeout=3)
                     data = cam.jpeg.get(marked)
@@ -154,7 +356,10 @@ class Handler(BaseHTTPRequestHandler):
                     team.refresh()
                     if not self.identify(supplied):
                         return
-                self.wfile.write(struct.pack('>I',len(data))+data)
+                if window:
+                    window.sent()
+                stamp = struct.pack('>Q',int(time.time()*1000)) if timed else b''
+                self.wfile.write(struct.pack('>I',len(data))+stamp+data)
                 prev = data
                 if slow:
                     time.sleep(.2)
@@ -211,6 +416,8 @@ class Handler(BaseHTTPRequestHandler):
         if not identity:
             self.close_connection = True
             return self.reply({'message':'访问码错误'},403)
+        if self.path == '/camera/stream/match':
+            return self.match_stream(supplied)
         parts = self.path.split('/')
         if len(parts)!=4 or parts[1]!='camera' or parts[3] not in cams:
             return self.reply({},404)
@@ -244,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if action in ('stream','overlay'):
+            if self.headers.get('X-Preview-Codec')=='avc1-annexb' and cam.profile=='hd':
+                return self.hd_stream(cam,int(action=='overlay'),supplied)
             return self.stream(cam,int(action=='overlay'),supplied)
         try:
             length = int(self.headers.get('Content-Length','0'))
@@ -253,6 +462,20 @@ class Handler(BaseHTTPRequestHandler):
             client = self.headers.get('X-Client-ID','')
             if not 24 <= len(client) <= 80 or not client.isalnum():
                 raise ValueError('请刷新视觉网页')
+            if action=='wifi' and name=='front':
+                if not managed or not accounts or not supplied.startswith(b'session.') or identity not in ('admin','1','2','3'):
+                    return self.reply({'message':'请使用团队账号登录配网'},403)
+                code, reply = wifi_request(opts)
+                return self.reply(reply, code)
+            if action=='readiness' and name=='front':
+                if not managed:
+                    raise ValueError('请连接 Nano 调试服务')
+                try:
+                    from match_readiness import report
+                    data = report(vision_mode(), boot_mode(), any(c.active for c in cams.values()))
+                except (ImportError, OSError, ValueError, RuntimeError):
+                    return self.reply({'message':'读取比赛状态失败'},503)
+                return self.reply(data)
             if action=='calibrate' and name=='down':
                 import calibration
                 if not isinstance(opts,dict) or not managed:
@@ -281,6 +504,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not identity:
                     return self.reply({'message':'访问码已失效'},403)
                 access = team.control(action,identity,client,opts.get('ticket'))
+                access['canFinalize'] = identity == '1' and supplied.startswith(b'session.')
+                if action in ('probe','vision') and wifi_gate.locked() and (action=='vision' or opts.get('op')=='start'):
+                    raise ValueError('配网操作进行中，请稍后重试')
+                if action=='probe':
+                    if not managed or not supplied.startswith(b'session.') or vision_mode()!='debug':
+                        raise ValueError('请用团队账号进入调试模式')
+                    if any(c.active for c in cams.values()):
+                        raise ValueError('请先关闭所有预览相机，联调需要独占相机')
+                    return self.reply(probe.request(opts,(identity,client),lock))
+                if action in ('mode','open','vision') and probe.active():
+                    raise ValueError('请先结束分段视觉联调')
                 if action in ('mode','open') and vision_mode() != 'debug':
                     raise ValueError('请先切换至调试模式')
                 notice = ''
@@ -314,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('操作无效')
                 metrics = telemetry()
                 states = {n:c.status() for n,c in cams.items()}
-            self.reply(dict(limit=args.limit,demo=args.demo,access=access,vision=vision_mode(),managed=managed,notice=notice,cameras=states,metrics=metrics,
+            self.reply(dict(limit=args.limit,demo=args.demo,access=access,vision=vision_mode(),bootMode=boot_mode() if managed else None,managed=managed,notice=notice,serverMs=int(time.time()*1000),cameras=states,metrics=metrics,
                             count=sum(c['active'] for c in states.values())))
         except (OSError,cv2.error,ImportError):
             self.close_connection = True
@@ -355,6 +589,8 @@ if __name__=='__main__':
     accounts = Accounts(db_path) if managed and db_path.is_file() else None
     cv2.setNumThreads(1)
     cams = {n:Camera(n,getattr(args,n),args.demo) for n in MODES}
+    for camera in cams.values():
+        camera.on_start_failure = retry_preview
     server = Server(('127.0.0.1',args.port),Handler)
     print('http://127.0.0.1:{}/#vision'.format(args.port),flush=True)
     if not os.getenv('CAMERA_KEY'):

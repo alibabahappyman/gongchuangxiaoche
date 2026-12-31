@@ -1,0 +1,85 @@
+--- a/vision_main.py
++++ b/vision_main.py
+@@ -346,16 +346,34 @@
+     # 任务超过 TASK_TIMEOUT_S 一次包都没发过(相机挂了/前置条件不满足/追踪器
+     # 卡死), 统一发全零兜底——照金牌"8秒没结果发000000000"的约定。
+     _task_state = {'replied': False}
++    # Only for the preview. Never wait for a viewer or change serial output.
++    watch = dict(cmd=None, reply=None, ms=None, serial=bool(use_serial))
++    def record_preview(value):
++        if not web_port:
++            return
++        try:
++            start = watch.get('start')
++            if use_serial:
++                if isinstance(value, dict):
++                    value = f"{value['x']:04}{value['y']:04}{value['color']}"
++                value = comm._format_payload(comm.FAIL_SIGNAL if value is None else value)[1:-1].decode('ascii')
++            watch.update(reply=str(value)[:96] if value is not None else '无结果',
++                         ms=round((time.monotonic()-start)*1000) if start else None)
++        except Exception:
++            watch.update(reply=None, ms=None)
++
+     _orig_send = sink.send
+     _orig_raw = sink.send_raw
+ 
+     def _send_watch(command, result):
+         _task_state['replied'] = True
+         _orig_send(command, result)
++        record_preview(result)
+ 
+     def _raw_watch(payload):
+         _task_state['replied'] = True
+         _orig_raw(payload)
++        record_preview(payload)
+ 
+     sink.send = _send_watch
+     sink.send_raw = _raw_watch
+@@ -1228,7 +1246,9 @@
+         view = cv2.hconcat([disp_front, disp_down])
+         # --web: 拼接后的 view 推给 MJPEG 预览(带检测框/ROI/状态字, 同 imshow 内容)
+         if web_server is not None:
+-            web_server.update(view)
++            web_server.update(view, dict(watch, task=active_task, front=frame_front is not None,
++                                         right='down' if frame_down is not None else
++                                         'obstacle' if frame_obstacle is not None else None))
+         # --nogui: ssh 无显示器环境下 imshow 会崩(Gtk-WARNING cannot open display),
+         # 跳过显示; 键盘指令靠 waitKey 收, nogui 下串口模式本来就不用键盘, 不受影响。
+         if not nogui:
+@@ -1244,6 +1264,8 @@
+             cmd_src.feed_key(chr(key) if key < 256 else None)
+ 
+         cmd = cmd_src.get_command()
++        if web_port and cmd:
++            watch.update(cmd=str(cmd)[:8], start=time.monotonic(), reply=None, ms=None)
+         if cmd == 'q' and not use_serial:
+             break
+         elif cmd == 'r':
+@@ -1480,7 +1502,7 @@
+         t.start()
+         print(f'  [web] MJPEG 预览: http://<nano-ip>:{port}/')
+ 
+-    def update(self, frame):
++    def update(self, frame, metadata=None):
+         """低带宽预览流；/raw.jpg 保留原尺寸供采样使用。"""
+         if frame is None:
+             return
+@@ -1495,8 +1517,17 @@
+                                  interpolation=cv2.INTER_AREA)
+             ok, buf = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, 45])
+             if ok:
++                jpg = buf.tobytes()
++                if metadata:
++                    try:
++                        import json
++                        tag = b'YYB1' + json.dumps(metadata, ensure_ascii=False).encode('utf8')
++                        if len(tag) <= 1000:
++                            jpg = jpg[:2] + b'\xff\xfe' + (len(tag)+2).to_bytes(2,'big') + tag + jpg[2:]
++                    except Exception:
++                        pass  # Plain JPEG fallback, even on metadata errors.
+                 with self._new_frame:
+-                    self._buf = buf.tobytes()
++                    self._buf = jpg
+                     self._frame_seq += 1
+                     self._new_frame.notify_all()
+ 

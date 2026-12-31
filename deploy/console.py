@@ -108,6 +108,24 @@ def existing(port, marker):
         conn.close()
 
 
+CONSOLE = 'http://127.0.0.1:18096'
+
+
+class Dashboard(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get('Host') == CONSOLE[7:] and self.path == '/':
+            body = (ROOT/'stm32-debug-console-v2.html').read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Frame-Options','DENY')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_error(404)
+
+
 class ConsoleServer(ThreadingHTTPServer):
     allow_reuse_address = False
     def server_bind(self):
@@ -122,13 +140,14 @@ def main():
     parser.add_argument('--lan', help='Nano WiFi IPv4')
     parser.add_argument('--no-open', action='store_true', help='Keep the current browser tab')
     args = parser.parse_args()
-    page = str(ROOT/'stm32-debug-console-v2.html')
+    page = CONSOLE+'/'
     links = Links()
     if args.lan:
         links.target = camera.endpoint('2',args.lan)
     servers = []
     try:
-        for port, handler, marker in [(18095, Panel, b'X-Robot-LAN'), (18094, wifi_bridge.Handler, b'X-Robot-Wifi')]:
+        reuse_links = False
+        for port, handler, marker in [(18096, Dashboard, b'STM32'), (18095, Panel, b'X-Robot-LAN'), (18094, wifi_bridge.Handler, b'X-Robot-Wifi')]:
             try:
                 server = ConsoleServer((LOCAL, port), handler)
             except OSError:
@@ -136,6 +155,8 @@ def main():
                     print(f'本机端口 {port} 已占用，请关闭冲突程序再试。')
                     return 1
                 if port == 18095:
+                    reuse_links = True
+                if port == 18096:
                     if not args.no_open:
                         os.startfile(page)
                     return 0
@@ -148,7 +169,8 @@ def main():
         if not args.no_open:
             os.startfile(page)
         while True:
-            links.update()
+            if not reuse_links:
+                links.update()
             time.sleep(1)
     except KeyboardInterrupt:
         return 0

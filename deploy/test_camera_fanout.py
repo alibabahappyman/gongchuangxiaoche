@@ -8,6 +8,7 @@ import camera_fanout as relay
 
 active = {'a','b','c'}
 sources = 0
+delay_check = threading.Event()
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -21,6 +22,9 @@ class Origin(BaseHTTPRequestHandler):
         user = self.headers.get('X-Client-ID')
         if user not in active or self.headers.get('X-Camera-Key') != user:
             return self.send_error(403)
+        if self.path == '/camera/check/front' and user == 'a' and delay_check.is_set():
+            delay_check.clear()
+            time.sleep(1.8)
         self.send_response(200)
         if self.path == "/camera/check/front":
             self.send_header("Content-Length","12")
@@ -81,4 +85,9 @@ if __name__ == '__main__':
     assert not relay.channels
     with watch('a') as r:
         assert frame(r)>=0 and sources == 2
+        delay_check.set()
+        begin=time.monotonic()
+        while time.monotonic()-begin < 2.3:
+            frame(r)
+        assert not delay_check.is_set() and sources == 2
     print('PASS: shared source, slow viewer, denied viewer, revocation, cleanup, reconnect')

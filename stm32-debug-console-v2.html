@@ -296,13 +296,20 @@ body.team,body.team.compact{--rail:0px}
 #nano-view.match-view .target-config,#nano-view.match-view #nano-power,#nano-view.match-view #nano-all,
 #nano-view.match-view .vitals+p,#nano-view.match-view>p.muted{display:none!important}
 #match-watch[hidden],#match-watch [hidden]{display:none!important}
-#match-watch .match-grid{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
-#match-watch .featured{order:-1;grid-column:1/-1}
-#match-watch canvas{width:100%;max-height:60vh;object-fit:contain;background:#050b13;display:block}
+#match-watch .match-grid{display:grid;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px}
+#match-watch .featured{grid-column:1/-1;background:#091728}
+#match-watch canvas{width:100%;height:auto;max-height:54vh;object-fit:contain;background:#050b13;display:block}
 #match-watch .bar{flex-wrap:wrap;gap:8px}
-#match-watch .idle{padding:12px;color:#9ab1c8}
-#match-watch .featured strong{color:#69e6bb}
-@media(max-width:700px){#match-watch .match-grid{grid-template-columns:1fr}}
+#match-watch .idle{padding:18px;text-align:center;color:#adc3d8}
+#match-watch .featured strong,#match-watch .live small{color:#69e6bb}
+#match-watch .source{min-width:0;padding:10px;align-self:start}
+#match-watch .source small{display:block;color:#a0b6cb;margin:4px 0}
+#match-watch .source.live{border-color:#359b94}
+#match-watch .source.live small{color:#69e6bb}
+#match-watch .source canvas{max-height:20vh}
+#match-watch .featured:fullscreen{display:flex;flex-direction:column;background:#050b13}
+#match-watch .featured:fullscreen canvas{flex:1;min-height:0;height:0;max-height:none}
+@media(max-width:700px){#match-watch .source{padding:6px;font-size:12px}#match-watch .match-grid{gap:4px}}
 </style></head><body><main class="wrap"><div class="dock"><header class="head"><h1>搬运小车 · 调试台</h1><div class="signals"><span id="mcu-led">STM32</span><span id="imu-led">陀螺仪</span><span id="snap-led">状态帧</span><span id="cam-led">视觉未连接</span></div><output id="pose" title="固件 direct_x、direct_y（毫米）及陀螺仪航向">X —　Y —　Yaw —</output><div class="tools"><span class="badge" id="status">串口未连接</span><button class="btn primary" id="connect">连接 DAPLink</button><button class="btn" id="disconnect" disabled>断开</button><button class="btn danger" id="stop" disabled>停止运动</button></div></header><nav class="nav" aria-label="调试模块"><button class="tab " data-view="flow"><i>01</i>流程控制</button><button class="tab on" data-view="chassis"><i>02</i>底盘控制</button><button class="tab " data-view="arm"><i>03</i>机械臂与云台</button><button class="tab " data-view="nano-view"><i>04</i>视觉调试</button><button class="tab " data-view="tasks"><i>05</i>任务与参数管理</button><button class="tab " data-view="serial"><i>06</i>参数与状态</button></nav></div>
 <section class="view" id="flow"><div class="flow-grid"><div id="flow-main"></div><div id="flow-side"><div class="card"><div class="bar"><h2>路线预览</h2><button class="btn" id="goto-map">查看场地地图 →</button></div><div class="body muted">点击已选路线可在底盘页查看格子和单段参数。<div id="route-summary"></div></div></div></div></div></section>
 <section class="view" id="tasks">
@@ -323,7 +330,7 @@ body.team,body.team.compact{--rail:0px}
 <button class="btn" id="nano-auto">自动连接</button><button class="btn" id="nano-usb">USB 直连</button><button class="btn" id="nano-lan">局域网</button><button class="btn" id="nano-public">公网调试</button><button class="btn" id="nano-return">断开</button><button class="btn" id="nano-connection-settings">高级设置</button></div>
 <div class="muted" id="vision-hint" style="padding:8px 16px 12px">请选择连接方式。团队成员登录即可申请控制权，访客可用观看码。</div><div id="lan-panel" hidden style="padding:0 16px 8px"><div class="muted" id="lan-help">请运行新版「启动调试台.cmd」，允许浏览器访问本地网络，再点局域网。首次连接需填写 Nano 的 WiFi IP。</div><iframe allow="local-network-access; loopback-network" hidden title="局域网转发" style="border:0;width:100%;height:108px"></iframe></div></div>
 <details hidden class="card" id="wifi-panel"><summary class="bar" style="display:list-item;cursor:pointer"><strong>Nano WiFi 管理</strong> · <span class="muted">热点和 ECS 状态</span></summary>
-<div class="body"><p class="muted">允许浏览器访问本地网络并双击新版「启动调试台.cmd」后，用 USB 连接 Nano 即可管理热点。仅观看公网画面无需启动此工具。</p>
+<div class="body"><p class="muted">公网配网需 Nano 已联网。离线时请在电脑运行「启动调试台.cmd」，通过 USB 直连配网。局域网可填写车端 IP。</p>
 <iframe allow="local-network-access; loopback-network" title="Nano WiFi 管理" style="width:100%;height:645px;border:0;border-radius:10px"></iframe></div></details>
 <details class="card" id="nano-links" hidden><summary class="bar" style="display:list-item"><strong>高级连接设置</strong><span id="remote-note" role="status" class="muted">首次使用，请选择连接方式</span></summary><div class="body"><div class="tools"><input class="btn" id="remote-host" type="url" placeholder="https://相机域名" aria-label="远程视觉服务地址"><button class="btn primary" id="remote-open">远程访问</button><button class="btn" id="nano-real">已有 SSH 转发 · 8090</button></div><div class="muted">仅填写车主确认的 HTTPS 地址。断开会取消自动连接，不会关闭相机。</div></div></details>
 <iframe hidden title="独立视觉调试" id="nano-frame" allow="fullscreen; local-network-access; loopback-network" name="localVisionConsole" style="width:100%;height:1050px;border:0"></iframe>
@@ -1004,7 +1011,7 @@ if(document.querySelector('[data-view="nano-view"]')){
  const wifi=get('#wifi-panel'),wifiFrame=wifi.querySelector('iframe');
  if(localTools){
   wifi.hidden=false;
-  wifi.ontoggle=()=>{wifiFrame.src=wifi.open?'http://127.0.0.1:18094/':'about:blank'};
+  wifi.ontoggle=()=>{wifiFrame.src=wifi.open?(location.origin===consoleOrigin?'/wifi/':'http://127.0.0.1:18094/'):'about:blank'};
  }
  get('#nano-links').hidden=false;
  get('#nano-copy').hidden=true;
@@ -1555,38 +1562,60 @@ const matchWatch=(()=>{
  grid.before(box);
  get('#nano-code').closest('.card').classList.add('target-config');
  const status=box.querySelector('span'),details=box.querySelector('.body'),cards={};
- let controller=null,nextTry=0,last=0,frames=0,begin=0,fps='',sources=[];
- for(const id of [...ids,'combined']){
+ let controller=null,nextTry=0,last=0,frames=0,begin=0,fps='',sources=[],primary='';
+ const stage=document.createElement('article');
+ stage.className='card featured';
+ stage.innerHTML='<div class="bar"><strong>比赛主画面</strong><small class="muted"></small></div><canvas hidden></canvas><div class="idle">等待画面</div>';
+ const layout=box.querySelector('.match-grid'),bar=stage.querySelector('.bar'),main=stage.querySelector('canvas');
+ layout.append(stage);
+ const shot=button(bar,'截图',()=>{
+  if(main.hidden)return;
+  const a=document.createElement('a');a.href=main.toDataURL('image/jpeg',.94);
+  a.download='match-'+primary+'-'+Date.now()+'.jpg';a.click();
+ });
+ const full=button(bar,'全屏',async()=>{
+  try{if(document.fullscreenElement===stage)await document.exitFullscreen();else await stage.requestFullscreen()}
+  catch{status.textContent='浏览器未允许全屏'}
+ });
+ document.addEventListener('fullscreenchange',()=>{full.textContent=document.fullscreenElement===stage?'退出全屏':'全屏'});
+ main.ondblclick=()=>full.click();
+ for(const id of ids){
   const card=document.createElement('article');
-  card.className='card';
-  card.innerHTML='<div class="bar"><strong></strong><small class="muted"></small></div><canvas hidden></canvas><div class="idle">等待画面</div>';
-  const bar=card.querySelector('.bar'),canvas=card.querySelector('canvas');
-  bar.querySelector('strong').textContent=names[id]?names[id]+'相机':'比赛原始拼接预览';
-  const shot=button(bar,'截图',()=>{
-   if(canvas.hidden)return;
-   const a=document.createElement('a');a.href=canvas.toDataURL('image/jpeg',.94);
-   a.download='match-'+id+'-'+Date.now()+'.jpg';a.click();
-  });
-  const full=button(bar,'全屏',()=>card.requestFullscreen?.());
-  canvas.ondblclick=()=>full.click();
-  cards[id]={card,canvas,shot,full};
-  box.querySelector('.match-grid').append(card);
+  card.className='card source';
+  card.innerHTML='<strong></strong><small>待命</small><canvas hidden></canvas>';
+  card.querySelector('strong').textContent=names[id]+'相机';
+  cards[id]={card,canvas:card.querySelector('canvas'),label:card.querySelector('small')};
+  layout.append(card);
  }
- function show(id,bitmap,x=0,w=0){
-  const {card,canvas,shot,full}=cards[id],live=!!bitmap;
-  card.hidden=id==='combined'&&!live;
-  card.classList.toggle('featured',live);
-  canvas.hidden=shot.hidden=full.hidden=!live;
-  card.querySelector('.idle').hidden=live;
-  card.querySelector('small').textContent=live?'实时'+fps:'';
-  if(!live){if(canvas.width)canvas.width=0;return}
+ function draw(canvas,bitmap,id){
+  canvas.hidden=!id;
+  if(!id){if(canvas.width)canvas.width=0;return}
+  const w=id==='combined'?bitmap.width:bitmap.width/2,x=id==='front'||id==='combined'?0:w;
   if(canvas.width!==w||canvas.height!==bitmap.height){canvas.width=w;canvas.height=bitmap.height}
   canvas.getContext('2d').drawImage(bitmap,x,0,w,bitmap.height,0,0,w,bitmap.height);
+ }
+ function present(bitmap,meta){
+  const task=meta?.task||meta?.cmd||'';
+  const preferred=task==='1'?'front':['k','l','p'].includes(task)?'obstacle':
+   /^[234abc7890mnogdx]$/.test(task)?'down':'';
+  primary=!bitmap?'':!meta?'combined':sources.includes(preferred)?preferred:
+   sources.includes(primary)?primary:sources[0]||'';
+  draw(main,bitmap,primary);
+  bar.querySelector('strong').textContent=primary==='combined'?'原始拼接预览':primary?names[primary]+'相机 · 自动跟随':'比赛主画面';
+  bar.querySelector('small').textContent=primary?'实时'+fps:'';
+  shot.hidden=!primary;full.hidden=!primary&&document.fullscreenElement!==stage;
+  stage.querySelector('.idle').hidden=!!primary;
+  for(const id of ids){
+   const {card,label,canvas}=cards[id],live=sources.includes(id);
+   card.classList.toggle('live',live);
+   label.textContent=primary==='combined'?'来源未知':id===primary?'主画面':live?'实时预览':bitmap?'待命':'等待画面';
+   draw(canvas,bitmap,live&&id!==primary?id:'');
+  }
  }
  function clear(message){
   sources=[];last=frames=0;fps='';begin=performance.now();
   status.textContent=message;details.textContent='';
-  for(const id in cards)show(id,null);
+  primary='';present(null,null);
  }
  async function paint(blob,signal){
   const h=new Uint8Array(await blob.slice(0,1024).arrayBuffer());
@@ -1601,11 +1630,12 @@ const matchWatch=(()=>{
    if(now-begin>=1000){fps=' · '+(1000*frames/(now-begin)).toFixed(1)+' FPS';frames=0;begin=now}
    const split=meta&&typeof meta.front==='boolean'&&['down','obstacle',null].includes(meta.right)&&bitmap.width%2===0;
    sources=split?[meta.front?'front':null,meta.right].filter(Boolean):[];
-   const combined=!sources.length;
-   show('combined',combined?bitmap:null,0,bitmap.width);
-   for(const id of ids)show(id,sources.includes(id)?bitmap:null,id==='front'?0:bitmap.width/2,bitmap.width/2);
-   status.textContent=!split?'未提供相机标记，显示完整预览':combined?'暂无有效相机帧':sources.map(id=>names[id]).join('、')+' · 跟随比赛程序';
-   details.textContent=split?['当前任务 '+(meta.task||'待命'),(meta.serial?'最近串口指令 ':'最近模拟指令 ')+(meta.cmd||'—'),'最近回包 '+(meta.reply||'—'),Number.isFinite(meta.ms)?'指令至回包 '+meta.ms+' ms':''].filter(Boolean).join('　'):'仅显示比赛程序输出，无法区分相机。';
+   present(bitmap,split?meta:null);
+   status.textContent=!split?'未提供相机标记，显示完整预览':!sources.length?'暂无有效相机帧':sources.map(id=>names[id]).join('、')+' · 跟随比赛程序';
+   const labels={'1':'扫码',k:'避障',l:'避障',p:'避障',x:'圆盘对准',d:'偏航角',g:'码垛中心','7':'圆环定位','8':'圆环精调','9':'码垛','0':'码垛精调'};
+   const task=meta?.task;
+   const title=labels[task]||(/^[234abc]$/.test(task)?'物料识别':/^[mno]$/.test(task)?'码垛判色':'');
+   details.textContent=split?['当前任务 '+(task?title+' '+task:'待命'),(meta.serial?'STM32 指令 ':'模拟指令 ')+(meta.cmd||'—'),'Nano 回包内容 '+(meta.reply??'—'),Number.isFinite(meta.ms)?'处理耗时 '+meta.ms+' ms':''].filter(Boolean).join('　'):'仅显示比赛程序输出，无法区分相机。';
   }finally{bitmap.close()}
  }
  async function connect(ctrl){
@@ -1755,7 +1785,7 @@ function update(){
  metrics:state?.metrics,rtt:state?.rtt,owner:state?(state.access?.mine?'我':state.access?.occupied?(state.access.holder||'其他成员'):'空闲'):'',
  feeds:state?Object.fromEntries(ids.map(id=>{
  const c=state.cameras[id],el=grid.querySelector('[data-cam="'+id+'"]');
- if(state.vision==='match')return [id,{active:liveMatch.includes(id),state:liveMatch.includes(id)?'实时':'等待画面',result:'比赛监看'}];
+ if(state.vision==='match')return [id,{active:liveMatch.includes(id),state:liveMatch.includes(id)?'实时':'待命',result:'比赛监看'}];
  return [id,{active:c.active,state:c.state,fps:c.fps,analysis_ms:c.analysis_ms,error:c.error,confirmed:c.confirmed||c.done,rounds:c.rounds,result:String(c.result||'').slice(0,160),shown:panelVisible?el?.shown:null}]
  })):null},document.referrer.startsWith('http')?new URL(document.referrer).origin:'*');
  refreshBench();
@@ -2856,7 +2886,7 @@ home.innerHTML='<div class="rowx"><h2>运行概况</h2><span class="dim" id="tic
  ['视觉服务','STM32','视觉请求往返','当前任务码'].map((label,i)=>'<div class="panel"><small>'+label+'</small><strong id="k'+i+'">—</strong><small id="s'+i+'"></small></div>').join('')+
  '</div><div class="panes"><div class="panel"><div class="rowx"><h3>Nano 性能</h3><small class="pushx">最近 60 秒 · 0–100%</small></div><canvas width="600" height="120" class="plot" id="chart"></canvas><div class="rowx"><span style="color:#61dafa" id="cpu-now"></span><span style="color:#64e3ac" id="gpu-now"></span></div>'+pair('内存占用','ram-now')+pair('温度','temp-now')+'</div><div class="panel"><div class="rowx"><h3>相机监看</h3><small class="pushx">采集 / 显示 FPS · 识别耗时</small></div>'+pair('前置扫码','cam-front')+pair('避障相机','cam-obstacle')+pair('朝下相机','cam-down')+pair('相机控制权','owner')+'<div role="status" id="vision-alerts" style="color:#ffc17d"></div><p class="dim" id="source-tip"></p></div><div class="panel"><h3>比赛进度</h3>'+pair('任务来源','origin-now')+pair('执行状态','run-now')+pair('已保存方案','count-now')+'<p class="rowx"><button class="btn" id="manage">管理任务</button><button class="btn" id="run-link">流程控制</button></p></div><div class="panel"><div class="rowx"><h3>最近活动</h3><button class="btn pushx" id="more-events">查看记录 ↗</button></div><div id="activity"></div></div></div>';
 $('watch').onclick=()=>go('nano-view');$('manage').onclick=()=>{go('tasks');taskTabs.select(0)};$('run-link').onclick=()=>go('flow');$('more-events').onclick=()=>go('records');
-prefs.innerHTML='<div class="panes"><div class="panel"><h3>连接设置</h3>'+pair('视觉入口','endpoint')+pair('本机固件服务','fw-state')+'<p class="rowx"><button class="btn" id="vision-link">视觉连接设置</button><button class="btn" id="wifi-link">热点管理</button><button class="btn" id="dap-link">DAPLink 与固件</button></p><label><input type="checkbox" id="retry-box" checked> 视觉页面加载失败时自动重试</label><p class="dim">热点管理需要本地 WiFi 服务。只有进入视觉调试才会加载视觉页面。</p></div><div class="panel"><h3>本机数据</h3>'+pair('控制台版本','console-version')+pair('方案版本数','versions')+pair('持久记录数','log-count')+'<p class="dim">本机方案和记录独立保存。团队方案需主动分享，登录后的相机操作和运行请求会同步至 ECS。</p><button class="btn" id="backup-data">导出方案与记录</button></div></div>';
+prefs.innerHTML='<div class="panes"><div class="panel"><h3>连接设置</h3>'+pair('视觉入口','endpoint')+pair('本机固件服务','fw-state')+'<p class="rowx"><button class="btn" id="vision-link">视觉连接设置</button><button class="btn" id="wifi-link">热点管理</button><button class="btn" id="dap-link">DAPLink 与固件</button></p><label><input type="checkbox" id="retry-box" checked> 视觉页面加载失败时自动重试</label><p class="dim">公网配网需要 Nano 在线，USB 或局域网配网请运行启动调试台.cmd。只有进入视觉调试才会加载视觉页面。</p></div><div class="panel"><h3>本机数据</h3>'+pair('控制台版本','console-version')+pair('方案版本数','versions')+pair('持久记录数','log-count')+'<p class="dim">本机方案和记录独立保存。团队方案需主动分享，登录后的相机操作和运行请求会同步至 ECS。</p><button class="btn" id="backup-data">导出方案与记录</button></div></div>';
 $('console-version').textContent='v2.2 · 团队同步';
 $('backup-data').onclick=()=>download('小车调试备份',db);
 $('vision-link').onclick=()=>{go('nano-view');setTimeout(()=>{if(!$('nano-links').open)$('nano-connection-settings').click()},0)};

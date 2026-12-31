@@ -97,7 +97,7 @@ def snapshot(scan=False):
     sockets = run('ss','-Hntp','state','established').stdout.splitlines()
     tunnel = service.isdigit() and service != b'0' and any(
         b'8.217.153.127:443' in line and b'pid='+service+b',' in line for line in sockets)
-    return dict(vision=vision_mode(),message=notice,connected=connected, ssid=ssid or saved.get(current,{}).get('ssid',''),
+    return dict(vision=vision_mode(),bootMode=boot_mode(),message=notice,connected=connected, ssid=ssid or saved.get(current,{}).get('ssid',''),
                 state=int(d['State']), signal=strength, ip=ip, tunnel=tunnel,
                 saved=sorted(saved.values(),key=lambda x:-x['priority']),
                 nearby=sorted(nearby.values(),key=lambda x:-x['signal']))
@@ -144,43 +144,134 @@ def vision_mode():
     return 'starting' if any(vision_processes().values()) else 'off'
 
 
+MODE = Path('/var/lib/yyb-vision/mode')
+TUNNEL = 'robot-ecs-tunnel.service'
+SERIAL = Path('/dev/serial/by-id')
+
+
+def boot_mode():
+    try:
+        value = MODE.read_text().strip()
+        return value if value in ('debug','match') else 'invalid'
+    except OSError:
+        return 'invalid'
+
+
+def remember(target):
+    import tempfile
+    f = tempfile.NamedTemporaryFile(dir=str(MODE.parent),delete=False)
+    try:
+        with f:
+            os.fchmod(f.fileno(),0o644)
+            f.write((target+'\n').encode())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name,str(MODE))
+    finally:
+        if os.path.exists(f.name):
+            os.unlink(f.name)
+    if os.name != 'posix':
+        return
+    fd = os.open(str(MODE.parent),os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def service(*args):
+    if run('systemctl',*args).returncode:
+        raise Problem('服务操作失败，请检查运行模式和服务日志')
+
+
+def revoke_debug():
+    if READY.exists():
+        READY.unlink()
+
+
+def enter_debug():
+    service('stop',MATCH)
+    if any(vision_processes().values()) or listening(8000):
+        raise Problem('比赛进程或旧自启项仍在运行，调试相机保持锁定')
+    READY.touch()
+    service('--no-block','start',TUNNEL)
+
+
+def start_preview_tunnel():
+    try:
+        run('systemctl','--no-block','start',TUNNEL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # Preview availability must not affect competition startup.
+
+
+def restore_at_boot():
+    # Called by systemd only. Never wait for WiFi, DNS or ECS.
+    if READY.exists():
+        raise Problem('只允许在开机时恢复模式')
+    target = boot_mode()
+    if target == 'match':
+        if any(vision_processes().values()) or listening(8000):
+            raise Problem('检测到其他比赛启动项')
+        service('--no-block','start',MATCH)
+        start_preview_tunnel()
+    elif target == 'debug':
+        enter_debug()
+    else:
+        raise Problem('上电模式文件缺失或损坏，请从直连管理页重新选择')
+
+
 def switch_mode(req):
     target = req.get('target')
-    if target not in ('debug', 'match') or req.get('stationary') is not True:
+    if target not in ('debug','match') or req.get('stationary') is not True:
         raise Problem('请确认小车静止且没有任务运行')
-    if vision_mode() == target:
-        return dict(message='已处于所选模式')
-    if float(Path('/proc/uptime').read_text().split()[0]) < 15:
-        raise Problem('Nano 启动中，请稍后重试')
+    if not MODE.parent.is_dir():
+        raise Problem('尚未安装上电模式服务')
+    import fcntl
+    with open('/run/yyb-switch.lock','a') as guard:
+        try:
+            fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem('正在切换模式，请稍后重试')
+        if float(Path('/proc/uptime').read_text().split()[0]) < 15:
+            raise Problem('Nano 启动中，请稍后重试')
+        return transition(target)
+
+
+def transition(target):
     if target == 'debug':
-        if run('systemctl','stop',MATCH).returncode:
-            raise Problem('比赛服务未停止')
-        for role in ('guard','vision'):
-            for pid in vision_processes()[role]:
-                run('runuser','-u','jetson','--','/bin/kill','-TERM',pid)
-        for _ in range(15):
-            if not any(vision_processes().values()) and not listening(8000):
-                break
-            time.sleep(.2)
-        else:
-            raise Problem('比赛视觉仍在运行，未启动调试程序')
-        READY.touch()
-        return dict(message='已切换至调试模式')
+        enter_debug()
     else:
-        if any(vision_processes().values()) or listening(8000):
-            raise Problem('比赛程序正在启动或端口被占用，请刷新')
-        if not list(Path('/dev/serial/by-id').glob('*')):
-            raise Problem('未检测到电控串口，保持调试模式')
-        if READY.exists():
-            READY.unlink()
-        unit, port = MATCH, 8000
-    if run('systemctl','start',unit).returncode:
-        raise Problem('目标服务启动失败，请刷新状态')
-    for _ in range(20):
-        if listening(port):
-            return dict(message='已切换到调试模式' if target=='debug' else '已切换到比赛模式')
-        time.sleep(.25)
-    return dict(message='已请求启动，请刷新确认实际状态')
+        if not list(SERIAL.glob('*')):
+            raise Problem('未检测到电控串口，未切换')
+        if listening(8000) or any(vision_processes().values()):
+            raise Problem('比赛程序正在运行或端口被占用，请先切回调试')
+        was_debug = READY.exists()
+        revoke_debug()
+        try:
+            service('start',MATCH)
+            for _ in range(40):
+                if listening(8000) and run('systemctl','is-active','--quiet',MATCH).returncode==0:
+                    break
+                time.sleep(.25)
+            else:
+                raise Problem('比赛预览端口未就绪，未保存比赛模式')
+        except (Problem, OSError, subprocess.SubprocessError):
+            if was_debug:
+                enter_debug()
+            else:
+                service('stop',MATCH)
+            raise
+    try:
+        remember(target)
+    except OSError:
+        if target == 'match':
+            service('stop',MATCH)
+            if was_debug:
+                enter_debug()
+        raise Problem('上电设置写入未确认，请刷新核对当前和上电模式')
+    if target == 'match':
+        start_preview_tunnel()
+    return dict(message='已切换并保存下次上电模式')
 
 
 def manage_team(req):
@@ -282,6 +373,9 @@ def handle(req):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--restore-mode']:
+        restore_at_boot()
+        sys.exit(0)
     try:
         req = json.loads(sys.stdin.buffer.read(8192).decode())
         if req.get('action') in ('team','vision'):
@@ -292,10 +386,23 @@ if __name__ == '__main__':
         settings = interface(ROOT+'/Settings','.Settings')
         device = manager.GetDeviceByIpIface('wlan0')
         wireless = interface(device,'.Device.Wireless')
-        result = handle(req)
+        if req.get('action') == 'status':
+            result = handle(req)
+        else:
+            import fcntl
+            with open('/run/yyb-switch.lock','a') as guard:
+                try:
+                    fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Problem('正在切换模式或配网，请稍后再试')
+                if vision_mode() != 'debug':
+                    raise Problem('仅调试模式允许扫描或修改热点')
+                result = handle(req)
         reply = dict(code=200,message='success',data=result)
     except Problem as exc:
         reply = dict(code=400,message=str(exc),data=None)
+    except (OSError,subprocess.SubprocessError) as exc:
+        reply = dict(code=503,message='服务执行异常，请刷新核对当前状态',data=None)
     except Exception as exc:
         reply = dict(code=503,message='Nano 网络操作失败，请检查网卡或热点设置',data=None)
     print(json.dumps(reply))

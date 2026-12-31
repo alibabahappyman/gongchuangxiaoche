@@ -1,5 +1,9 @@
 """Local-only WiFi panel for the USB-connected robot."""
 import json
+import ssl
+import socket
+import ipaddress
+from http.client import HTTPSConnection, HTTPException
 import team_admin
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,6 +13,51 @@ from threading import Lock
 HOST = '127.0.0.1:18094'
 PANEL = Path(__file__).with_name('wifi_panel.html')
 lock = Lock()
+
+
+CERT = PANEL.with_name('nano-wifi.crt')
+
+
+class PinnedNano(HTTPSConnection):
+    def connect(self):
+        sock = socket.create_connection((self.host,self.port),4)
+        try:
+            self.sock = self._context.wrap_socket(sock,server_hostname='nano-wifi.local')
+            self.sock.settimeout(20)
+        except Exception:
+            sock.close()
+            raise
+
+
+def direct(handler, req):
+    host = handler.headers.get('X-Nano-IP','')
+    try:
+        ip = ipaddress.IPv4Address(host)
+        if not any(ip in ipaddress.ip_network(n) for n in ('192.168.0.0/16','172.16.0.0/12','10.0.0.0/8')):
+            raise ValueError()
+    except ValueError:
+        return handler.send(400,'请填写 Nano 的局域网 IPv4 地址')
+    if not CERT.is_file():
+        return handler.send(503,'缺少车端公开证书 nano-wifi.crt，请联系视觉负责人')
+    route = req.get('action')
+    route = route if route in ('login','logout') else 'wifi'
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cafile=str(CERT))
+        conn = PinnedNano(str(ip),18443,context=ctx,timeout=4)
+        try:
+            headers = {k:handler.headers.get(k,'') for k in ('X-Client-ID','X-Camera-Key')}
+            headers['Content-Type']='application/json'
+            conn.request('POST','/camera/'+route+'/front',json.dumps(req,ensure_ascii=False).encode(),headers)
+            response = conn.getresponse()
+            result = json.loads(response.read())
+            return handler.send(response.status,result.get('message',''),result.get('data',result))
+        finally:
+            conn.close()
+    except ssl.SSLError:
+        return handler.send(502,'Nano 证书未通过校验，请核对车端证书和系统时间')
+    except (OSError,HTTPException,ValueError):
+        return handler.send(503,'无法连接 Nano 配网服务，请检查 USB 网卡或局域网 IP 和车端服务')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
         except ValueError:
             return self.send(400,'参数错误')
+        if self.headers.get('X-Nano-IP'):
+            return direct(self,json.loads(body))
         try:
             with lock:
                 req = json.loads(body)

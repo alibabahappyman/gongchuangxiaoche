@@ -1,0 +1,15 @@
+[Unit]
+Description=Robot local Wi-Fi management TLS
+After=robot-camera-bench.service
+
+[Service]
+User=jetson
+ExecStart=/usr/bin/python3 -I /usr/local/lib/yyb_wifi_tls.py
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

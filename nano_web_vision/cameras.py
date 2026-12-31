@@ -1,4 +1,5 @@
-﻿import threading
+﻿import os
+import threading
 import time
 import cv2
 from recognize import BASE, MODES, Task
@@ -23,13 +24,39 @@ def size(mode, profile):
     return PROFILES[profile][:2]
 
 
+def adapt_preview(cameras, failed, revision):
+    # This USB hub fits both 720p cameras when the scanner uses 320x240.
+    # Caller holds the camera command lock. Never reconfigure recognition.
+    with failed.cv:
+        if failed.closing or failed.rev != revision:
+            return True
+    live = [c for c in cameras.values() if c.active and not c.closing]
+    if len(live) < 2:
+        return False
+    scanner = cameras.get('front')
+    candidates = [scanner, failed] if len(live) == 3 else [failed]
+    for cam in candidates:
+        if cam not in live:
+            continue
+        with cam.cv:
+            if cam.closing or cam.mode != 'raw' or cam.profile == 'fast':
+                continue
+            cam.profile = 'fast' if cam is scanner or cam.profile == 'normal' else 'normal'
+            cam.reset()
+            cam.adapted = True
+            cam.cv.notify_all()
+            return True
+    return False
+
+
 class Camera:
     def __init__(self, name, path, demo):
         self.name, self.path, self.demo = name, path, demo
         self.cv = threading.Condition()
         self.active = self.closing = False
         self.mode = 'raw'
-        self.profile = 'fast'
+        self.profile = "fast"
+        self.on_start_failure = None
         self.policy = 'continuous'
         self.rev = 0
         self.readers = [0, 0]
@@ -39,6 +66,8 @@ class Camera:
 
     def reset(self):
         self.rev += 1
+        self.recovering = False
+        self.adapted = False
         self.result = self.error = self.resolution = ''
         self.latest = self.marked = None
         self.done = False
@@ -57,7 +86,9 @@ class Camera:
             if self.active:
                 state = '关闭中' if self.closing else ('启动中' if not self.stamp else
                     ('实时' if clock()-self.stamp<2 else '画面中断'))
-            return dict(state=state, active=self.active, mode=self.mode, profile=self.profile,
+            if self.active and self.recovering and not self.closing:
+                state = '等待 USB 重连'
+            return dict(state=state, active=self.active, adapted=self.adapted, mode=self.mode, profile=self.profile,
                         result=self.result,error=self.error, fps=self.fps, analysis_ms=self.analysis_ms, analysis_fps=self.analysis_fps, size=self.resolution,
                         rev=self.rev,done=self.done,debug=self.debug,policy=self.policy,rounds=self.rounds,confirmed=self.confirmed)
 
@@ -84,6 +115,35 @@ class Camera:
                 spawn(self.capture)
             self.cv.notify_all()
 
+    def device_id(self):
+        try:
+            st = os.stat(self.path)
+            return st.st_rdev, st.st_ino
+        except OSError:
+            return None
+
+    def recover_usb(self, rev):
+        with self.cv:
+            if self.closing or self.rev != rev:
+                return True
+            self.reset()
+            self.recovering = True
+            self.error = 'USB 已断开，请在 60 秒内插回原接口，或点击关闭'
+            self.cv.notify_all()
+            deadline = clock() + 60
+            while not self.closing and self.recovering:
+                if clock() >= deadline:
+                    raise RuntimeError('USB 重连超时，请插回原接口后手动开启')
+                if self.device_id() is not None:
+                    self.cv.wait_for(lambda: self.closing or not self.recovering, timeout=.5)
+                    if self.device_id() is not None:
+                        break
+                self.cv.wait(.4)
+            if self.recovering:
+                self.recovering = False
+                self.error = ''
+            return True
+
     def capture(self):
         cap = None
         config = None
@@ -100,11 +160,13 @@ class Camera:
                     rev, mode, profile = self.rev, self.mode, self.profile
                 w,h = size(mode,profile)
                 fps = PROFILES[profile][2]
-                if config!=(w,h,fps):
+                starting = config != (w,h,fps)
+                if starting:
                     if not self.demo:
                         if cap is not None:
                             cap.release()
                             time.sleep(.25)
+                        device = self.device_id()
                         cap = cv2.VideoCapture(int(self.path) if self.path.isdigit() else self.path, cv2.CAP_V4L2)
                         if not cap.isOpened():
                             raise RuntimeError('相机不可用，请检查路径和设备占用')
@@ -118,7 +180,24 @@ class Camera:
                     img = cv2.resize(source,(w,h))
                     cv2.putText(img,'DEMO '+time.strftime('%H:%M:%S'),(6,20),0,.5,(0,150,255),2)
                 else:
-                    ok,img = cap.read()
+                    try:
+                        ok,img = cap.read()
+                    except cv2.error:
+                        ok = False
+                    if not ok and self.path.startswith('/dev/cam_') and device != self.device_id():
+                        cap.release()
+                        cap = config = None
+                        if mode != 'raw' or starting:
+                            raise RuntimeError('USB 已断开，请插回原接口后重新开启任务')
+                        self.recover_usb(rev)
+                        continue
+                    if not ok and starting and self.on_start_failure:
+                        cap.release()
+                        cap = config = None
+                        if self.on_start_failure(self, rev):
+                            # Allow a running scanner to close and renegotiate USB.
+                            time.sleep(.55)
+                            continue
                     if not ok:
                         raise RuntimeError('取帧失败，请降低分辨率或关闭一路后重试')
                     if mode!='raw' and img.shape[:2]!=(h,w):

@@ -1,0 +1,16 @@
+[Unit]
+Description=Competition vision with serial and camera interlock
+After=local-fs.target
+ConditionPathExists=!/run/yyb-debug-ready
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=jetson
+WorkingDirectory=/home/jetson/pm_vision
+ExecStartPre=/bin/sh -c 'ls /dev/serial/by-id/* >/dev/null 2>&1'
+ExecStart=/bin/bash /home/jetson/pm_vision/run_forever.sh
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=5

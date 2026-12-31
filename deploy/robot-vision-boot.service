@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore local robot vision mode
+After=local-fs.target
+Before=robot-camera-bench.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/yyb_wifi.py --restore-mode
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

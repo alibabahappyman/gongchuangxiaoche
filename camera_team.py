@@ -7,6 +7,8 @@ from pathlib import Path
 
 
 class Team:
+    LEASE_SECONDS = 20
+
     def __init__(self, key, viewer, path=None):
         self.key, self.viewer, self.path = key, viewer, path
         self.owner = self.pending = None
@@ -69,13 +71,13 @@ class Team:
             if not self.pending or self.pending[2] != ticket:
                 raise ValueError('申请已失效')
             if action == 'approve':
-                self.owner, self.expires = self.pending[0], now+20
+                self.owner, self.expires = self.pending[0], now+self.LEASE_SECONDS
             self.pending = None
         if action == 'release':
             self.owner = self.pending = None
         mine = self.owner == actor
         if mine:
-            self.expires = now+20
+            self.expires = now+self.LEASE_SECONDS
         return dict(member=self.names[identity], allowed=allowed, mine=mine,
                     holder=self.names[self.owner[0]] if self.owner else None,
                     occupied=bool(self.owner), waiting=bool(self.pending and self.pending[0]==actor),
