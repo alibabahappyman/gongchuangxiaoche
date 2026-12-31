@@ -32,9 +32,18 @@ dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-con
 <label>登录密码<input id="pass" type="password" autocomplete="current-password" required></label>
 <button class="primary" id="login">登录配网</button></form>
 <div id="offlineHelp" hidden style="margin-top:10px;padding:10px;border-left:3px solid #56d8e3;background:#14273f">
-<strong>Nano 还没联网？</strong> 已接数据线可直接选「USB 直连」。无线配网请按以下步骤操作。
-<p>① 调试模式下等约 1 分钟，在电脑 Wi-Fi 列表连接 <b>Nano-Setup</b>，密码向视觉负责人领取。提示无互联网时保持连接。也可直接打开 <a style="color:#65ebdc" href="https://192.168.77.1:18443/" target="_blank" rel="noopener noreferrer">车端配网页</a>，请先向负责人核对证书指纹。</p>
-<p>② 回到这里选「离线配网」，用团队账号登录。扫描并保存手机的 2.4 GHz 热点，连上后配网 Wi-Fi 会关闭。</p>
+<strong>先在 Wi-Fi 列表连接 Nano-Setup</strong>
+<p>调试模式下，Nano 断网约 1 分钟后会开启配网热点。显示「无 Internet」时请保持连接。</p>
+<div id="directSetup" hidden>
+<a class="primary" style="display:inline-block;text-decoration:none;border-radius:7px;padding:9px 14px;margin:6px 0" href="https://192.168.77.1:18443/" target="_blank" rel="noopener noreferrer">打开车端配网页 ↗</a>
+<p>无需运行脚本。在新页面用团队账号登录。若打不开，请在浏览器地址栏输入 https://192.168.77.1:18443/</p>
+<details><summary style="cursor:pointer">遇到证书提示怎么办？</summary>
+<p>车端使用自签证书。查看证书并核对 SHA-256 指纹，无法核对或不匹配时请勿输入密码。</p>
+<code style="overflow-wrap:anywhere">11:20:7A:65:A2:E7:25:DF:17:9E:06:BF:7A:5B:CE:E1:D1:67:0F:A4:E3:79:E3:9D:DD:EA:64:94:26:77:83:8B</code>
+<p>也可运行最新版「启动调试台.cmd」，在本机网页选择离线配网，由程序核验证书。</p></details>
+</div>
+<p id="localSetup">连接后用上方团队账号登录，本机调试台会核验车端证书。</p>
+<p>登录后扫描并保存手机热点，Nano 连上后会自动关闭 Nano-Setup。</p>
 </div>
 <p id="hint" role="status"></p>
 <p id="localHelp" hidden>请在这台电脑运行最新版「启动调试台.cmd」，保持窗口开启，并允许浏览器访问本地网络。<button type="button" id="retryLocal">重新检测</button> <a style="color:#65ebdc" href="http://127.0.0.1:18094/" target="_blank" rel="noopener noreferrer">打开本机配网</a></p>
@@ -271,6 +280,11 @@ findNano.onclick=async()=>{
 
 transport.onchange=()=>{
  const mode=transport.value,legacy=!remote&&admin.checked;
+ const directSetup=remote&&!setup&&mode==='offline';
+ $('directSetup').hidden=!directSetup;
+ $('localSetup').hidden=directSetup;
+ $('login').hidden=$('login').disabled=directSetup;
+ if(directSetup)$('pass').value='';
  checkId++;$('localHelp').hidden=true;
  $('advanced').hidden=remote||online;
  transport.disabled=legacy;
@@ -279,20 +293,20 @@ transport.onchange=()=>{
  findNano.hidden=legacy||mode!=='lan';
  if(!findNano.hidden&&!$('address').value)try{$('address').value=localStorage.getItem('lastNanoWifiIP')||''}catch{}
  $('ipbox').hidden=findNano.hidden;$('address').required=!findNano.hidden;
- for(const id of ['user','pass']){$(id).disabled=legacy;$(id).parentElement.hidden=legacy}
- $('hint').textContent=setup?'已连接 Nano-Setup，请用团队账号登录。':legacy?'仅限已配置免密 SSH 的管理员电脑。':{
+ for(const id of ['user','pass']){$(id).disabled=legacy||directSetup;$(id).parentElement.hidden=legacy||directSetup}
+ $('hint').textContent=directSetup?'':setup?'已连接 Nano-Setup，请用团队账号登录。':legacy?'仅限已配置免密 SSH 的管理员电脑。':{
  auto:remote?'优先使用公网，无法连接时尝试本机直连。请用视觉或电控账号登录。':'优先使用 USB、Nano-Setup 或同热点的 Nano，找不到时尝试公网。',
  usb:'用数据线连接 Nano 和这台电脑，无需连接同一热点。',
  lan:'请先让电脑和 Nano 连同一热点，再点自动发现或填写 Nano 当前的 IP。',
  public:'Nano 需要能上网，电脑可以使用其他网络。',
  offline:'请先在 Wi-Fi 列表连接 Nano-Setup，无需填写 IP。'
  }[mode];
- if(remote&&!setup&&['usb','lan','offline'].includes(mode))checkBridge();
+ if(remote&&!setup&&['usb','lan'].includes(mode))checkBridge();
 };
 transport.onchange();
 $('address').oninput=()=>{$('hint').textContent='请确认当前热点下的 Nano 地址。'};
 $('signin').onsubmit=async e=>{
- e.preventDefault();if(busy)return;
+ e.preventDefault();if(busy||$('login').hidden)return;
  busy=true;findNano.disabled=$('login').disabled=transport.disabled=true;
  $('hint').textContent='正在连接 Nano…';
  ++checkId;admin.disabled=true;
