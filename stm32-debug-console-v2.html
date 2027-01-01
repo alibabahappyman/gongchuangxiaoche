@@ -1800,7 +1800,7 @@ function update(){
   if(wasHolding&&!holding&&!pending)error.textContent=rights.occupied?'控制权已转交给 '+rights.holder:'控制权已释放，请重新申请';
   wasHolding=holding;
  }
- lease.title='在线可持续控制，关页或退出时释放，失联满 2 分钟自动释放';
+ lease.title='在线可持续控制，关页或退出时释放，失联满 20 秒自动释放';
  lease.hidden=!rights?.allowed;lease.disabled=pending||(!holding&&!!rights?.applicant&&!rights.waiting);
  lease.textContent=holding?'释放控制权':rights?.waiting?'撤回申请':rights?.occupied?'申请接管':'申请控制权';
  const current={debug:'调试模式',match:'比赛模式',conflict:'模式冲突',off:'未就绪'}[state?.vision]||'';
@@ -2457,6 +2457,17 @@ get('#nano-copy').onclick=()=>get('#nano-code').value=state.cameras.front.result
 get('#nano-key').onkeydown=e=>{if(e.key==='Enter')join.click()};
 method.onchange=()=>{secret.value='';error.textContent='';update()};
 username.onkeydown=e=>{if(e.key==='Enter')secret.focus()};
+function loginFailure(status,message){
+ if(typeof message==='string'&&message)return message;
+ if(status===403||status===401)return '登录被拒，请检查团队账号、密码和成员状态';
+ if(status===429)return '登录尝试过多，请稍后再试';
+ if(status===502||status===504||!status||status===503){
+  const hint=location.origin===consoleOrigin?'请检查小车供电、热点和公网隧道，恢复后再登录':
+   location.port==='18178'?'请检查 USB 数据线和本机直连服务':'请检查局域网连接、Nano 地址和直连服务';
+  return (status?'视觉服务暂不可达（HTTP '+status+'）':'登录请求超时或网络中断')+'，'+hint;
+ }
+ return '登录响应异常（HTTP '+status+'），请刷新页面后重试';
+}
 join.onclick=async()=>{
  if(pending)return;
  if(key)return disconnect();
@@ -2467,9 +2478,9 @@ join.onclick=async()=>{
   try{
    const r=await fetch('/camera/login/front',{method:'POST',redirect:'error',headers:{'X-Camera-Key':'login','X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify({username:user,password}),signal:AbortSignal.timeout(12000)});
    const data=await r.json().catch(()=>({}));
-   if(!r.ok||!data.token?.startsWith('session.'))throw Error(data.message||'登录服务暂不可用');
+   if(!r.ok||typeof data?.token!=='string'||!data.token.startsWith('session.')){error.textContent=loginFailure(r.status,data?.message);return}
    key=data.token;
-  }catch(e){error.textContent=e.message;return}
+  }catch(e){error.textContent=loginFailure(0);return}
   finally{pending=false;update()}
   return change('status');
  }
