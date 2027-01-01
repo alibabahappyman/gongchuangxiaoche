@@ -1445,14 +1445,80 @@ async function readLiveFrames(body,signal,display,timed=false,received=()=>{},ac
   }
  }finally{reader.releaseLock()}
 }
+function previewCanvas(){
+ const canvas=document.createElement('canvas');
+ canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
+ return canvas;
+}
+async function previewWorker({data:{canvas,url,headers}}){
+ const stats={received:0,decoded:0,frames:0,maxGap:0,resets:0};
+ try{
+  if(!self.VideoDecoder||!self.EncodedVideoChunk||!self.requestAnimationFrame)throw Error('unsupported');
+  await playHD(stats,null,null,new AbortController().signal,headers,null,stamp=>{
+   postMessage({...stats,stamp});
+   stats.received=stats.decoded=stats.frames=stats.maxGap=stats.resets=0;
+  },canvas,url);
+ }catch(e){
+  postMessage({error:e.message,failed:!!stats.decoderFailed});
+ }
+}
+async function playPreview(el,id,kind,signal,headers,text,watchdog){
+ if(signal.aborted)return;
+ if(window.Worker&&window.OffscreenCanvas&&HTMLCanvasElement.prototype.transferControlToOffscreen){
+  const canvas=previewCanvas();
+  canvas.dataset.worker='1';
+  let worker,src,timer,stop,disconnected=false;
+  try{
+   // Keep one shared decoder implementation in the standalone HTML.
+   const code=[readLiveFrames,playHD,feedHTTP,'self.onmessage=',previewWorker,';'].join('\n');
+   src=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+   worker=new Worker(src);
+   const surface=canvas.transferControlToOffscreen();
+   await new Promise((resolve,reject)=>{
+    stop=()=>resolve();
+    signal.addEventListener('abort',stop,{once:true});
+    timer=setTimeout(()=>reject(Error('worker startup')),6000);
+    worker.onerror=e=>{e.preventDefault();reject(Error('worker failed'))};
+    worker.onmessage=({data:d})=>{
+     if(signal.aborted)return;
+     if(d.error!==undefined){
+      disconnected=el.videoCanvas===canvas&&!d.failed;
+      reject(Error(d.error));
+      return;
+     }
+     clearTimeout(timer);
+     if(!el.videoCanvas){
+      el.videoCanvas=canvas;el.querySelector('.monitor').prepend(canvas);
+      text.textContent='';el.codec='H.264';el.hdKind=kind;
+     }
+     el.received+=d.received;el.decoded+=d.decoded;el.frames+=d.frames;
+     el.resets+=d.resets;el.maxGap=Math.max(el.maxGap,d.maxGap);
+     el.delay=frameDelay(d.stamp);el.lastFrameAt=Date.now();el.packetAt=d.packetAt;
+     watchdog();
+    };
+    worker.postMessage({canvas:surface,url:location.origin+'/camera/'+kind+'/'+id,headers},[surface]);
+   });
+   return;
+  }catch(e){
+   if(signal.aborted)return;
+   if(disconnected)throw e;
+   el.packetAt=0;watchdog();
+  }finally{
+   clearTimeout(timer);if(stop)signal.removeEventListener('abort',stop);
+   worker?.terminate();if(src)URL.revokeObjectURL(src);
+   canvas.remove();if(el.videoCanvas===canvas)el.videoCanvas=null;
+  }
+ }
+ return playHD(el,id,kind,signal,headers,text,watchdog);
+}
 // Annex B access units carry a sequence number so dropped references never corrupt the view.
-async function playHD(el,id,kind,signal,headers,text,watchdog){
+async function playHD(el,id,kind,signal,headers,text,watchdog,surface=null,url='/camera/'+kind+'/'+id){
+ const canvas=surface||previewCanvas();
+ const context=canvas.getContext('2d');
+ if(!context)throw Error('canvas unsupported');
  const child=new AbortController(),cancel=()=>child.abort();
  signal.addEventListener('abort',cancel,{once:true});
  let timer,decoder,seq=0,synced=false,decodeFailed=false;
- const canvas=document.createElement('canvas');
- canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
- const context=canvas.getContext('2d');
  const timeout=()=>{clearTimeout(timer);timer=setTimeout(cancel,8500)};
  // Keep adjacent frames from a burst visible across separate repaints.
  // Bound retained decoder surfaces and never wait for a full queue.
@@ -1466,24 +1532,28 @@ async function playHD(el,id,kind,signal,headers,text,watchdog){
   if(child.signal.aborted){discardPending();return}
   if(!pendingFrames.length)return;
   if(now-lastPaint<32){raf=requestAnimationFrame(paint);return}
+  // After a long rendering stall, resume at the most recent decoded frame.
+  if(surface&&now-pendingFrames[0].queuedAt>100){
+   while(pendingFrames.length>1)pendingFrames.shift().close();
+  }
   const frame=pendingFrames.shift();
   try{
    if(canvas.width!==frame.displayWidth||canvas.height!==frame.displayHeight){
     canvas.width=frame.displayWidth;canvas.height=frame.displayHeight;
    }
    context.drawImage(frame,0,0);
-   if(!el.videoCanvas){
+   if(!surface&&!el.videoCanvas){
     el.videoCanvas=canvas;el.querySelector('.monitor').prepend(canvas);
     text.textContent='';el.codec='H.264';el.hdKind=kind;
    }
-   el.delay=frameDelay(frame.timestamp/1000);el.lastFrameAt=Date.now();
-   el.frames++;lastPaint=now;timeout();watchdog();
+   if(!surface){el.delay=frameDelay(frame.timestamp/1000);el.lastFrameAt=Date.now()}
+   el.frames++;lastPaint=now;timeout();watchdog(frame.timestamp/1000);
   }finally{frame.close()}
   if(pendingFrames.length)raf=requestAnimationFrame(paint);
  }
  try{
   timeout();
-  const response=await fetch('/camera/'+kind+'/'+id,{method:'POST',headers:{...headers,'X-Preview-Codec':'avc1-annexb'},signal:child.signal});
+  const response=await fetch(url,{method:'POST',redirect:'error',headers:{...headers,'X-Preview-Codec':'avc1-annexb'},signal:child.signal});
   if(!response.ok)throw feedHTTP(response.status);
   if(response.headers.get('X-Preview-Codec')!=='avc1-annexb'||response.headers.get('X-Frame-Time')!=='ms')throw Error('高清编码未启用');
   el.codec='H.264';
@@ -1491,6 +1561,7 @@ async function playHD(el,id,kind,signal,headers,text,watchdog){
    if(child.signal.aborted){frame.close();return}
    el.decoded++;
    if(pendingFrames.length>=3)pendingFrames.shift().close();
+   if(surface)frame.queuedAt=performance.now();
    pendingFrames.push(frame);
    if(!raf)raf=requestAnimationFrame(paint);
   }});
@@ -1520,7 +1591,7 @@ async function playHD(el,id,kind,signal,headers,text,watchdog){
   if(decodeFailed)el.decoderFailed=true;
   clearTimeout(timer);signal.removeEventListener('abort',cancel);cancel();
   if(decoder&&decoder.state!=='closed')decoder.close();
-  canvas.remove();if(el.videoCanvas===canvas)el.videoCanvas=null;
+  if(!surface){canvas.remove();if(el.videoCanvas===canvas)el.videoCanvas=null}
  }
 }
 function feedHTTP(status){
@@ -1548,7 +1619,7 @@ async function stream(el,id,kind,controller){
    if((location.origin==='https://8.217.153.127'||state.cameras[id].profile==='hd')&&
       !get('#light-feed').checked&&window.VideoDecoder&&window.EncodedVideoChunk){
     el.codec='连接 H.264 中';el.decoderFailed=false;el.packetAt=0;
-    try{await playHD(el,id,kind,signal,headers,text,watchdog)}catch(e){
+    try{await playPreview(el,id,kind,signal,headers,text,watchdog)}catch(e){
      if(signal.aborted)return;
      if(el.packetAt&&!el.decoderFailed&&e.name!=='NotSupportedError'&&e.message!=='高清编码未启用')throw e;
     }
@@ -1871,7 +1942,7 @@ function update(){
    el.shown=(el.frames*1000/elapsed).toFixed(1);el.frames=0;el.start=performance.now();
   }
   label.title='传输为本页每秒收到的完整帧数，显示为浏览器绘制帧数。延迟估算从 Nano 发送到本页绘制，不含相机曝光和识别。';
-  if(el.codec==='H.264'&&el.decodeStats)label.title+=' '+el.decodeStats;
+  if(el.codec==='H.264'&&el.decodeStats)label.title+=' '+(el.videoCanvas?.dataset.worker?'独立线程':'主线程')+' · '+el.decodeStats;
   if(active&&!pausedViews.has(id)&&!(marked&&c.done)){
    const fresh=el.lastFrameAt&&Date.now()-el.lastFrameAt<2000;
    label.textContent+=(el.codec?' · '+el.codec:'')+' · 传输 '+(el.rxFPS??'—')+' FPS · 显示 '+(el.shown??'—')+' FPS · 延迟 '+(fresh&&el.delay!=null?'约 '+el.delay+' ms':'—');
