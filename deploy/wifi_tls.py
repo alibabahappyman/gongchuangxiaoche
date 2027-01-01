@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type','text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',
-                         "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                         "default-src 'self'; connect-src 'self' https://8.217.153.127/wifi-confirm; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
 

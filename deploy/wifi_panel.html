@@ -45,7 +45,7 @@ dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-con
 <p id="localSetup">连接后用上方团队账号登录，本机调试台会核验车端证书。</p>
 <p>登录后扫描并保存手机热点，Nano 连上后会自动关闭 Nano-Setup。</p>
 </div>
-<p id="hint" role="status"></p>
+<p id="hint" role="status" style="color:#65ebdc;font-weight:bold"></p>
 <p id="localHelp" hidden>请在这台电脑运行最新版「启动调试台.cmd」，保持窗口开启，并允许浏览器访问本地网络。<button type="button" id="retryLocal">重新检测</button> <a style="color:#65ebdc" href="http://127.0.0.1:18094/" target="_blank" rel="noopener noreferrer">打开本机配网</a></p>
 <details id="advanced" hidden><summary style="cursor:pointer;color:#adc7dd">高级选项</summary><label style="display:block"><input type="checkbox" id="adminMode"> 管理员 SSH（仅限本机免密连接）</label></details>
 <button id="logout" hidden>退出配网</button>
@@ -54,9 +54,10 @@ dialog h3{overflow-wrap:anywhere;margin:0}dialog footer{display:flex;justify-con
 <header><strong id="now">正在读取 Nano 网络…</strong><button id="refresh">刷新状态</button><button id="scan" class="primary">扫描附近热点</button></header>
 <p id="ecs"></p><div role="status" id="notice"></div>
 <div id="lost" hidden style="padding:10px;background:#203a56;margin-bottom:10px" role="alert">
-<strong>Nano-Setup 已失联，以下为上次读取的记录。</strong>
-<p>Nano 连上手机热点后会关闭配网 Wi-Fi。请在手机热点中确认，联网后可打开 <a style="color:#65ebdc" href="https://8.217.153.127/wifi/" target="_blank" rel="noopener noreferrer">公网热点管理</a> 继续扫描。已接数据线可退出配网后选「USB 直连」。</p>
-<p>若未连上手机热点，请重新连接 Nano-Setup 后点「刷新状态」。</p></div>
+<strong id="confirmTitle"></strong>
+<p id="confirmHelp"></p>
+<button id="confirmAgain">重新确认</button> <a style="color:#65ebdc" href="https://8.217.153.127/wifi/" target="_blank" rel="noopener noreferrer">打开公网热点管理</a>
+</div>
 <div id="nearby"></div>
 <h3>添加手机热点</h3>
 <form id="add" autocomplete="off"><label>热点名称<input id="ssid" required maxlength="32" placeholder="可手动填写"></label>
@@ -94,7 +95,66 @@ $('change').onsubmit=e=>{
  const uuid=modal.dataset.uuid,password=$('newPass').value;
  closeEdit();call('password',{uuid,password});
 };
+let target='',profiles=[],checking=0,checkTimer,confirmed=false;
+function stopChecks(){
+ ++checking;clearTimeout(checkTimer);
+}
+function showResult(title,help,color){
+ $('confirmTitle').textContent=title;
+ $('confirmTitle').style.color=color;
+ $('confirmHelp').textContent=help;
+}
+function confirmNetwork(){
+ confirmed=false;
+ stopChecks();
+ const id=checking,until=Date.now()+90000;
+ const expected=target?'「'+target+'」':'手机热点';
+ $('confirmAgain').hidden=true;
+ $('lost').scrollIntoView({block:'nearest'});
+ $('now').textContent='Nano-Setup 已断开 · 等待公网确认';
+ showResult('正在核实 Nano 的连接 · 目标'+expected,'请让这台设备连上能上网的网络，并保持此页打开。无需重新输入热点密码。','#ffd28a');
+ const finish=(title,help,color='#ffd28a')=>{
+  stopChecks();$('confirmAgain').hidden=false;
+  $('now').textContent='公网确认结束';
+  showResult(title,help,color);
+ };
+ async function poll(){
+  if(id!==checking)return;
+  if(Date.now()>=until){
+   finish('暂未确认'+expected+'的连接结果','请检查手机热点的已连接设备。若有 Nano，请让电脑联网后点「重新确认」。否则重连 Nano-Setup 并刷新状态。','#ffaaa5');return;
+  }
+  try{
+   const headers={'X-Camera-Key':token,'X-Client-ID':client,'Content-Type':'application/json','X-Robot-Wifi':'1'};
+   if(!remote)headers['X-Nano-IP']='public';
+   const r=await fetch(setup?'https://8.217.153.127/wifi-confirm':remote?'/camera/wifi/front':bridge,{
+    method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',headers,
+    body:JSON.stringify({action:'status'}),signal:AbortSignal.timeout(6500)});
+   if(id!==checking)return;
+   if(r.status===403||r.status===401){
+    finish('公网未能验证本次登录','请打开公网热点管理，重新登录查看 Nano 当前连接。');return;
+   }
+   if(r.ok){
+    const j=await r.json(),s=j.data??j;
+    if(id!==checking)return;
+    if(s.connected&&s.ssid&&s.ssid!=='Nano-Setup'&&s.ip){
+     const match=!target||target===s.ssid;
+     finish(match?'公网已确认 · Nano 已连上「'+s.ssid+'」':'实际连上「'+s.ssid+'」，与目标'+expected+'不同',
+      'Nano IP 为 '+s.ip+'。如需继续管理，请打开公网热点管理。',match?'#73f3bd':'#ffd28a');
+     confirmed=true;
+     $('now').textContent='公网已确认 · '+s.ssid+' · '+s.ip;
+     return;
+    }
+   }
+  }catch{}
+  if(id===checking)checkTimer=setTimeout(poll,3500);
+ }
+ poll();
+}
+$('confirmAgain').onclick=confirmNetwork;
 function offlineLost(lost){
+ if(!lost){stopChecks();confirmed=false}
+ for(const id of ['nearby','saved','add'])$(id).hidden=lost;
+ for(const h of $('network').querySelectorAll('h3'))h.hidden=lost;
  $('lost').hidden=!lost;
  for(const id of ['saved','nearby','add'])$(id).inert=lost;
  $('scan').disabled=lost;
@@ -103,10 +163,11 @@ function connectButton(p,connected){
  return button('连接',()=>{if(!connected||confirm('切换到「'+p.ssid+'」可能中断公网和局域网连接，继续？'))call('connect',{uuid:p.uuid})},'primary');
 }
 function render(s){
+ profiles=s.saved;
  offlineLost(false);
  $('mode').textContent='视觉 · '+({match:'比赛模式',debug:'调试模式',starting:'启动中',conflict:'服务冲突',off:'未运行'}[s.vision]||'状态未知')+(s.bootMode?' · 下次上电：'+({match:'比赛模式',debug:'调试模式'}[s.bootMode]||'未配置'):'');
  const phase=s.connected?'已连接':s.state>=40&&s.state<100?'正在连接':s.state===20?'网卡不可用':'未连接';
- $('now').textContent=[phase,s.ssid,s.signal==null?'':'信号 '+s.signal+'%',s.ip].filter(Boolean).join(' · ');
+ $('now').textContent=[phase,s.ssid||(!s.connected&&target?'目标「'+target+'」':''),s.signal==null?'':'信号 '+s.signal+'%',s.ip].filter(Boolean).join(' · ');
  $('ecs').textContent='Nano 直连 ECS · '+(s.tunnel?'SSH 已连接':'未建立')+'（不含电脑中转）';
  const readOnly=s.vision!=='debug';
  $('scan').disabled=readOnly;
@@ -189,6 +250,7 @@ async function chooseLocal(){
  active=address===routes.usb?'usb':address===routes.offline?'offline':'lan';
 }
 function leave(note='已退出配网'){
+ target='';profiles=[];showResult('','','');
  offlineLost(false);closeEdit();online=false;$('scan').textContent='扫描附近热点';token=client=address=signature='';scanned=false;
  $('network').hidden=$('logout').hidden=true;$('signin').hidden=false;
  $('signin').style.display='';$('add').reset();$('pass').value='';
@@ -207,7 +269,7 @@ async function request(action,fields={}){
    headers['X-Nano-IP']=address;
   }
  }
- const r=await fetch(server?'/camera/'+route+'/front':bridge,{method:'POST',credentials:'omit',redirect:'error',headers,body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(23000)});
+ const r=await fetch(server?'/camera/'+route+'/front':bridge,{method:'POST',credentials:'omit',redirect:'error',headers,body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(active==='offline'&&action==='status'?5000:23000)});
  if(r.status===403&&online&&!legacy&&action!=='logout')leave('登录已失效，请重新登录');
  const j=await r.json().catch(()=>({message:'配网服务未响应，请检查 Nano 和中转连接'}));
  if(active==='public'&&r.status>=500)throw Object.assign(Error(offlineHelp),{status:r.status});
@@ -218,14 +280,23 @@ async function call(action,fields={},silent=false){
  if(busy){if(!silent)$('notice').textContent='正在读取，请稍后重试';return}
  busy=true;
  if(!silent)$('nearby').inert=$('saved').inert=true;
+ const switching=(setup||active==='offline')&&(action==='connect'||action==='add');
+ if(switching){
+  target=action==='add'?fields.ssid:profiles.find(p=>p.uuid===fields.uuid)?.ssid||'';
+  $('now').textContent=(action==='add'?'正在保存自动连接配置':'正在连接')+'「'+target+'」';
+ }
+ if(switching)$('now').scrollIntoView({block:'nearest'});
  if(!silent)$('notice').textContent=action==='scan'?'正在扫描…':'处理中…';
  try{
   const data=await request(action,fields);
   if(action==='scan')scanned=true;
   if(action==='add'){$('add').reset();signature=''}
   if((setup||active==='offline')&&['connect','add','auto'].includes(action)){
-   $('notice').textContent=data.message+'。连上手机热点后，配网 Wi-Fi 会关闭，请切回有网的网络打开公网调试台。';
-   if(action!=='auto'){setTimeout(()=>call('status',{},true),2500);return;}
+   $('notice').textContent=(data.message||'请求已提交')+'。Nano-Setup 断开后，请让电脑联网并保留此页，等待自动确认。';
+   if(action!=='auto'){
+    const session=token;
+    setTimeout(()=>{if(online&&token===session&&$('lost').hidden)call('status',{},true)},2500);return;
+   }
   }
   render(data.saved?data:await request('status'));
   if(!silent||$('notice').dataset.failed)$('notice').textContent=data.message||'';
@@ -236,9 +307,13 @@ async function call(action,fields={},silent=false){
   if(['connect','disconnect'].includes(action))$('notice').textContent+='。若连接中断，请等 Nano 重新联网，或通过 USB 查看状态。';
   $('notice').dataset.failed='1';
   if(online&&(setup||active==='offline')&&(e.status>=500||e instanceof TypeError||e.name==='TimeoutError')){
-   closeEdit();offlineLost(true);$('mode').textContent='离线配网连接中断';$('now').textContent='等待重新连接';$('ecs').textContent='';
-   $('notice').textContent='暂时无法读取实时状态，未确认手机热点连接结果。';
-  }else if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
+   closeEdit();offlineLost(true);$('secret').value='';$('ecs').textContent='';
+   $('notice').textContent='';
+   $('mode').textContent='离线配网已断开';
+   if(!confirmed)confirmNetwork();
+   else $('now').textContent='离线连接不可用 · 下方为上次确认结果';
+  }else if(switching){target='';$('now').textContent='连接请求未确认，请刷新状态'}
+  else if(action==='status'||action==='vision'){$('mode').textContent='视觉状态未知';$('now').textContent='状态未知';$('ecs').textContent='';signature='';$('saved').replaceChildren();$('nearby').replaceChildren()}
  }finally{busy=false;$('nearby').inert=$('saved').inert=!$('lost').hidden}
 }
 async function members(op='list',slot,name){
@@ -286,8 +361,8 @@ findNano.onclick=async()=>{
  busy=true;admin.disabled=findNano.disabled=transport.disabled=$('login').disabled=$('address').disabled=true;
  $('hint').textContent='正在查找并验证 Nano…';
  try{
-  $('address').value=(await localQuery('discover')).ip;
-  $('hint').textContent='已验证 Nano · '+j.data.ip+'，请登录配网。';
+  const found=await localQuery('discover');$('address').value=found.ip;
+  $('hint').textContent='已验证 Nano · '+found.ip+'，请登录配网。';
  }catch(e){$('hint').textContent='未发现 Nano。已连同一热点可手填当前 IP，未联网请用上方离线配网或 USB 直连。'}
  finally{busy=false;admin.disabled=findNano.disabled=transport.disabled=$('login').disabled=$('address').disabled=false}
 };
@@ -324,6 +399,7 @@ $('signin').onsubmit=async e=>{
  busy=true;findNano.disabled=$('login').disabled=transport.disabled=true;
  $('hint').textContent='正在连接 Nano…';
  ++checkId;admin.disabled=true;
+ const username=$('user').value.trim();
  const auto=transport.value==='auto'&&!admin.checked;
  active=admin.checked&&!remote?'legacy':auto?'public':transport.value;
  address=routes[active]||$('address').value.trim();
@@ -333,7 +409,7 @@ $('signin').onsubmit=async e=>{
   }
   if(active!=='legacy'){
    client=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
-   const login=()=>request('login',{username:$('user').value.trim(),password:$('pass').value});
+   const login=()=>request('login',{username,password:$('pass').value});
    let result;
    try{result=await login()}catch(e){
     if(!auto||!remote||setup||!(e.status>=500||e instanceof TypeError||e.name==='TimeoutError'))throw e;
@@ -350,7 +426,7 @@ $('signin').onsubmit=async e=>{
   if(!Array.isArray(data.saved))throw Error('车端配网服务需要更新');
   if(active==='lan')try{localStorage.setItem('lastNanoWifiIP',address)}catch{}
   scanned=setup||active==='offline';$('advanced').hidden=$('localHelp').hidden=true;$('offlineHelp').hidden=true;render(data);online=true;$('signin').style.display='none';$('network').hidden=$('logout').hidden=false;
-  $('hint').textContent=labels[active]+' · '+(token?$('user').value:'管理员');
+  $('hint').textContent='已登录 · '+(token?username:'管理员')+' · '+labels[active];
   if(scanned&&data.vision==='debug'){
    $('scan').textContent='重新扫描';
    queueMicrotask(()=>{if(online&&!busy)call('scan')});
@@ -366,6 +442,6 @@ $('logout').onclick=()=>{if(busy)return;if(token)request('logout').catch(()=>{})
 $('refresh').onclick=()=>call('status');
 $('scan').onclick=()=>call('scan');
 $('add').onsubmit=e=>{e.preventDefault();call('add',{ssid:$('ssid').value,password:$('secret').value,priority:$('priority').valueAsNumber})};
-setInterval(()=>{if(online&&!modal.open&&!document.hidden&&window.innerHeight>0)call('status',{},true)},12000);
+setInterval(()=>{if(online&&$('lost').hidden&&!modal.open&&!document.hidden&&window.innerHeight>0)call('status',{},true)},12000);
 }
 </script></html>
