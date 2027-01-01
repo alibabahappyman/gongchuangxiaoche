@@ -1399,6 +1399,7 @@ function frameDelay(stamp){
 }
 function stopFeed(el){
  el.received=0;el.rxFPS=null;el.delay=null;
+ el.decoded=0;el.maxGap=0;el.resets=0;el.decodeStats="";
  el.frames=0;el.shown=null;el.start=performance.now();
  el.lastFrameAt=0;el.feedStartedAt=0;el.packetAt=0;el.feedError='';el.retryFeedAt=0;
  el.abort?.abort();el.abort=null;el.feed='';el.videoCanvas?.remove();el.videoCanvas=null;el.codec='';
@@ -1453,6 +1454,33 @@ async function playHD(el,id,kind,signal,headers,text,watchdog){
  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
  const context=canvas.getContext('2d');
  const timeout=()=>{clearTimeout(timer);timer=setTimeout(cancel,8500)};
+ // Keep adjacent frames from a burst visible across separate repaints.
+ // Bound retained decoder surfaces and never wait for a full queue.
+ const pendingFrames=[];
+ let raf=0,lastPaint=-Infinity,previousPacket=0;
+ function discardPending(){
+  while(pendingFrames.length)pendingFrames.shift().close();
+ }
+ function paint(now){
+  raf=0;
+  if(child.signal.aborted){discardPending();return}
+  if(!pendingFrames.length)return;
+  if(now-lastPaint<32){raf=requestAnimationFrame(paint);return}
+  const frame=pendingFrames.shift();
+  try{
+   if(canvas.width!==frame.displayWidth||canvas.height!==frame.displayHeight){
+    canvas.width=frame.displayWidth;canvas.height=frame.displayHeight;
+   }
+   context.drawImage(frame,0,0);
+   if(!el.videoCanvas){
+    el.videoCanvas=canvas;el.querySelector('.monitor').prepend(canvas);
+    text.textContent='';el.codec='H.264';el.hdKind=kind;
+   }
+   el.delay=frameDelay(frame.timestamp/1000);el.lastFrameAt=Date.now();
+   el.frames++;lastPaint=now;timeout();watchdog();
+  }finally{frame.close()}
+  if(pendingFrames.length)raf=requestAnimationFrame(paint);
+ }
  try{
   timeout();
   const response=await fetch('/camera/'+kind+'/'+id,{method:'POST',headers:{...headers,'X-Preview-Codec':'avc1-annexb'},signal:child.signal});
@@ -1460,38 +1488,35 @@ async function playHD(el,id,kind,signal,headers,text,watchdog){
   if(response.headers.get('X-Preview-Codec')!=='avc1-annexb'||response.headers.get('X-Frame-Time')!=='ms')throw Error('高清编码未启用');
   el.codec='H.264';
   decoder=new VideoDecoder({error(){decodeFailed=true;cancel()},output(frame){
-   try{
-    if(child.signal.aborted)return;
-    if(canvas.width!==frame.displayWidth||canvas.height!==frame.displayHeight){
-     canvas.width=frame.displayWidth;canvas.height=frame.displayHeight;
-    }
-    context.drawImage(frame,0,0);
-    if(!el.videoCanvas){
-     el.videoCanvas=canvas;el.querySelector('.monitor').prepend(canvas);
-     text.textContent='';el.codec='H.264';el.hdKind=kind;
-    }
-    el.delay=frameDelay(frame.timestamp/1000);el.lastFrameAt=Date.now();
-    if(!el.painting){el.painting=true;requestAnimationFrame(()=>{el.painting=false;if(el.videoCanvas===canvas)el.frames++})}
-    timeout();watchdog();
-   }finally{frame.close()}
+   if(child.signal.aborted){frame.close();return}
+   el.decoded++;
+   if(pendingFrames.length>=3)pendingFrames.shift().close();
+   pendingFrames.push(frame);
+   if(!raf)raf=requestAnimationFrame(paint);
   }});
   const config={codec:'avc1.42E01F',optimizeForLatency:true};
   await readLiveFrames(response.body,child.signal,null,true,()=>{el.received++;el.packetAt=Date.now()},(packet,stamp)=>{
    const n=new DataView(packet.buffer).getUint32(0),data=packet.subarray(4);
-   if(synced&&(n!==seq+1||decoder.decodeQueueSize>6)){
-    decoder.reset();synced=false;
-   }
-   seq=n;
+   const at=performance.now();
+   if(previousPacket)el.maxGap=Math.max(el.maxGap,at-previousPacket);
+   previousPacket=at;
    let keyframe=false;
    for(let i=2;i+1<data.length;i++){
     if(data[i]===1&&!data[i-1]&&!data[i-2]&&(data[i+1]&31)===5){keyframe=true;break}
    }
+   // A small burst still has valid references. Catch up on a new IDR
+   // instead of discarding reference frames in the middle of a GOP.
+   if(synced&&(n!==seq+1||(keyframe&&decoder.decodeQueueSize>=6)||decoder.decodeQueueSize>=24)){
+    decoder.reset();synced=false;discardPending();el.resets++;
+   }
+   seq=n;
    if(!synced&&!keyframe)return;
    if(!synced)decoder.configure(config);
    synced=true;
    decoder.decode(new EncodedVideoChunk({type:keyframe?'key':'delta',timestamp:stamp*1000,data}));
   });
  }finally{
+  if(raf)cancelAnimationFrame(raf);discardPending();
   if(decodeFailed)el.decoderFailed=true;
   clearTimeout(timer);signal.removeEventListener('abort',cancel);cancel();
   if(decoder&&decoder.state!=='closed')decoder.close();
@@ -1840,10 +1865,13 @@ function update(){
   label.textContent=(marked&&c?.done?'已锁定':c?.state||'未连接')+(active?' · '+c.size+' · 采集 '+c.fps+' FPS':'');
   const elapsed=performance.now()-el.start;
   if(el.feed&&elapsed>=1000){
+   el.decodeStats='解码 '+(el.decoded*1000/elapsed).toFixed(1)+' FPS · 最长收帧间隔 '+Math.round(el.maxGap)+' ms · 解码重置 '+el.resets+' 次';
+   el.decoded=0;el.maxGap=0;el.resets=0;
    el.rxFPS=(el.received*1000/elapsed).toFixed(1);el.received=0;
    el.shown=(el.frames*1000/elapsed).toFixed(1);el.frames=0;el.start=performance.now();
   }
-  label.title='传输为本页每秒收到的完整帧数，显示为浏览器绘制帧数。延迟估算从 Nano 发送到本页解码完成，不含相机曝光和识别。';
+  label.title='传输为本页每秒收到的完整帧数，显示为浏览器绘制帧数。延迟估算从 Nano 发送到本页绘制，不含相机曝光和识别。';
+  if(el.codec==='H.264'&&el.decodeStats)label.title+=' '+el.decodeStats;
   if(active&&!pausedViews.has(id)&&!(marked&&c.done)){
    const fresh=el.lastFrameAt&&Date.now()-el.lastFrameAt<2000;
    label.textContent+=(el.codec?' · '+el.codec:'')+' · 传输 '+(el.rxFPS??'—')+' FPS · 显示 '+(el.shown??'—')+' FPS · 延迟 '+(fresh&&el.delay!=null?'约 '+el.delay+' ms':'—');
