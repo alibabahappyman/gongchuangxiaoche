@@ -1284,7 +1284,7 @@ function signOut(){
  if(key.startsWith('session.'))fetch('/camera/logout/front',{method:'POST',keepalive:true,redirect:'error',headers:{'X-Camera-Key':key,'X-Client-ID':client}}).catch(()=>{});
  else releaseLease();
 }
-let retryAt=0;
+let retryAt=0,loginAttempt=null;
 const pausedViews=new Set();
 const power={}, overlays={}, profiles={}, policies={}, seenRev={};
 const preferredQuality={};
@@ -1921,7 +1921,7 @@ function update(){
  secret.placeholder=accountMode()?'登录密码':'控制码或观看码';
  secret.setAttribute('aria-label',accountMode()?'登录密码':'相机访问码');
  secret.autocomplete=accountMode()?'current-password':'off';
- join.textContent=key?(accountMode()?'退出登录':'断开预览'):(accountMode()?'登录并连接':'连接视觉服务');join.disabled=pending||!!document.querySelector('[data-view="nano-view"]');
+ join.textContent=loginAttempt?'取消重试':key?(accountMode()?'退出登录':'断开预览'):(accountMode()?'登录并连接':'连接视觉服务');join.disabled=(pending&&!loginAttempt)||!!document.querySelector('[data-view="nano-view"]');
  get('#nano-key').hidden=!!key;
  get('#nano-all').disabled=!mine||!state?.count||pending;
  get('#nano-copy').disabled=!state?.cameras.front.result?.match(/^[1-6]{3}(\+[1-6]{3}){3}$/);
@@ -2431,7 +2431,7 @@ for(const target of ['debug','match'])get('#switch-'+target).onclick=()=>{
  const note=(state.bootMode?'切换成功后将记住下次上电模式。':'')+(target==='match'?(state.bootMode?'将关闭调试相机、连接电控串口，保留联网只读预览。':'比赛程序将连接电控串口。'):'将停止比赛视觉程序。');
  if(confirm(note+'请确认小车已静止且没有任务运行，继续切换？')){if(target==='match')switchWithChecks();else change('vision','front',target)}
 };
-function disconnect(){clockSamples=[];pausedViews.clear();signOut();wasHolding=false;version++;state=null;key='';retryAt=0;pending=false;error.textContent='';update()}
+function disconnect(){loginAttempt?.abort();clockSamples=[];pausedViews.clear();signOut();wasHolding=false;version++;state=null;key='';retryAt=0;pending=false;error.textContent='';update()}
 async function request(action,id,mode='raw'){
  const opts={mode,policy:policies[id]||'continuous',profile:cameraQuality(id),
   code:get('#nano-code').value,color:get('#nano-color').value,batch:get('#nano-batch').value,index:get('#nano-index').value};
@@ -2441,8 +2441,8 @@ async function request(action,id,mode='raw'){
  if(action==='approve'||action==='reject')opts.ticket=state.access.ticket;
  const sent=performance.now();
  const r=await fetch('/camera/'+action+'/'+id,{method:'POST',headers:{'X-Camera-Key':key,'X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify(opts),signal:AbortSignal.timeout(action==='vision'?25000:7500)});
- if(r.status>=500)throw Error('视觉服务暂时不可用，请检查 Nano 和隧道');
- if(r.status===403)throw Error(accountMode()?'登录已失效，请重新登录':'访问码错误');
+ if(r.status>=500)throw Object.assign(Error('视觉服务暂时不可用，请检查 Nano 和隧道'),{status:r.status});
+ if(r.status===403||r.status===401)throw Error(accountMode()?'登录已失效，请重新登录':'访问码错误');
  if(r.status===404)throw Error('请使用视觉服务提供的网址');
  const data=await r.json();
  data.rtt=action==='status'?Math.round(performance.now()-sent):state?.rtt;
@@ -2467,7 +2467,14 @@ async function change(action,id='front',mode='raw'){
    if(action==='mode')overlays[id]=['coarse7','fine7'].includes(mode);
   }
   if(action!=='status')cameraEvent(action,id,mode);
- }catch(e){if(action==='status')disconnect();error.textContent=e.message}
+ }catch(e){
+  if(action==='status'&&v===version&&([502,503,504].includes(e.status)||['TimeoutError','TypeError'].includes(e.name))){
+   retryAt=Date.now()+1500;state=null;error.textContent='小车连接中，正在自动重试…';
+  }else if(v===version){
+   if(action==='status')disconnect();
+   error.textContent=e.message;
+  }
+ }
  finally{if(v===version){pending=false;update()}}
 }
 function render(){
@@ -2578,20 +2585,47 @@ function loginFailure(status,message){
  }
  return '登录响应异常（HTTP '+status+'），请刷新页面后重试';
 }
+async function loginWithRetry(user,password,attempt){
+ const until=Date.now()+90000;
+ for(let n=0;!attempt.signal.aborted;n++){
+  let status=0,message;
+  const ctrl=new AbortController(),abort=()=>ctrl.abort();
+  attempt.signal.addEventListener('abort',abort);
+  const timer=setTimeout(abort,12000);
+  try{
+   const r=await fetch('/camera/login/front',{method:'POST',redirect:'error',headers:{'X-Camera-Key':'login','X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify({username:user,password}),signal:ctrl.signal});
+   const data=await r.json().catch(()=>({}));
+   status=r.status;
+   if(r.ok&&typeof data?.token==='string'&&data.token.startsWith('session.'))return data.token;
+   message=data?.message;
+  }catch(e){if(attempt.signal.aborted)return}
+  finally{clearTimeout(timer);attempt.signal.removeEventListener('abort',abort)}
+  if(attempt.signal.aborted)return;
+  if(location.origin!==consoleOrigin||![0,502,503,504].includes(status)||(status===503&&message)||Date.now()>=until){
+   error.textContent=loginFailure(status,message);return;
+  }
+  error.textContent='小车连接中，正在自动重试…（第 '+(n+1)+' 次）';
+  await new Promise(resolve=>{
+   const done=()=>{clearTimeout(wait);attempt.signal.removeEventListener('abort',done);resolve()};
+   const wait=setTimeout(done,Math.min(8000,2000*(n+1)));
+   attempt.signal.addEventListener('abort',done);
+  });
+ }
+}
 join.onclick=async()=>{
+ if(loginAttempt){loginAttempt.abort();error.textContent='已取消登录';return}
  if(pending)return;
  if(key)return disconnect();
  if(accountMode()){
   const user=username.value.trim(),password=secret.value;
   if(!user||!password){error.textContent='请输入团队账号和密码';return}
+  const attempt=loginAttempt=new AbortController();
   pending=true;update();secret.value='';error.textContent='正在登录…';
   try{
-   const r=await fetch('/camera/login/front',{method:'POST',redirect:'error',headers:{'X-Camera-Key':'login','X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify({username:user,password}),signal:AbortSignal.timeout(12000)});
-   const data=await r.json().catch(()=>({}));
-   if(!r.ok||typeof data?.token!=='string'||!data.token.startsWith('session.')){error.textContent=loginFailure(r.status,data?.message);return}
-   key=data.token;
-  }catch(e){error.textContent=loginFailure(0);return}
-  finally{pending=false;update()}
+   const token=await loginWithRetry(user,password,attempt);
+   if(attempt.signal.aborted||!token)return;
+   key=token;
+  }finally{loginAttempt=null;pending=false;update()}
   return change('status');
  }
  key=get('#nano-key').value.trim();if(!key){error.textContent='请输入相机访问码';return}

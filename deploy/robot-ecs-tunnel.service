@@ -1,0 +1,19 @@
+[Unit]
+Description=Robot camera reverse tunnel to ECS
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=forking
+TimeoutStartSec=8
+TimeoutStopSec=3
+User=jetson
+RuntimeDirectory=robot-ecs-tunnel
+RuntimeDirectoryPreserve=restart
+ExecStart=/usr/bin/python3 -I /usr/local/lib/robot_tunnel.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

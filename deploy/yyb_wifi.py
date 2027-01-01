@@ -97,7 +97,7 @@ def snapshot(scan=False):
     service = run('systemctl','show','robot-ecs-tunnel.service','-p','MainPID','--value').stdout.strip()
     sockets = run('ss','-Hntp','state','established').stdout.splitlines()
     tunnel = service.isdigit() and service != b'0' and any(
-        b'8.217.153.127:443' in line and b'pid='+service+b',' in line for line in sockets)
+        any(b'8.217.153.127:'+port in line.split() for port in (b'443', b'2222', b'22')) and b'pid='+service+b',' in line for line in sockets)
     return dict(vision=vision_mode(),bootMode=boot_mode(),message=notice,connected=connected, ssid=ssid or saved.get(current,{}).get('ssid',''),
                 state=int(d['State']), signal=strength, ip=ip, tunnel=tunnel,
                 saved=sorted(saved.values(),key=lambda x:-x['priority']),
