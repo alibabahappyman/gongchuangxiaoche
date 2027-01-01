@@ -81,6 +81,28 @@ def current_log(pid, path):
     return ''
 
 
+def serial_history(log):
+    """Only expose protocol fields from the verified current process."""
+    from collections import deque
+    rows = deque(maxlen=30)
+    for line in log.splitlines():
+        rx = re.search(r"\[串口收\] '(end|[1234abc7890mnogdxklprt])'$", line)
+        if rx:
+            rows.append('STM32 → Nano　' + rx.group(1))
+        elif '[串口发]' in line or '[串口] 重连补发:' in line:
+            tx = re.search(r' -> ff ((?:[0-9a-f]{2} ){9})fe$', line)
+            if tx:
+                value = bytes.fromhex(tx.group(1)).decode('ascii', 'replace')
+                if re.fullmatch(r'[0-9A-Fa-f+ -]{9}', value):
+                    label = '重连补发' if '重连补发:' in line else '握手写入' if value == '987654321' else 'Nano → STM32'
+                    rows.append(label + '　' + value)
+        elif '[串口] 发送失败' in line or '[串口] 补发失败' in line:
+            rows.append('串口写入失败，等待重连')
+        elif '[兜底]' in line and '无回包' in line:
+            rows.append('任务超时，触发兜底')
+    return list(reversed(rows))
+
+
 def evidence(log):
     serial = 'wait'
     sent, command, events = False, '', []
@@ -161,4 +183,4 @@ def report(mode, boot, busy):
     except OSError:
         up = False
     return dict(rows=rows,events=events,network='Wi-Fi 已连接' if up else 'Wi-Fi 未连接或未知',
-                mode=mode,boot=boot)
+                mode=mode,boot=boot,serialHistory=serial_history(log) if match and log else None)

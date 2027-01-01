@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.extend([str(ROOT), str(ROOT/'nano_web_vision')])
-from match_readiness import evidence, current_log, config_status
+from match_readiness import serial_history, evidence, current_log, config_status
 
 OPEN = '串口已打开: /dev/ttyUSB0\n'
 FRAME = "'987654321' -> ff 39 38 37 36 35 34 33 32 31 fe\n"
@@ -13,6 +13,13 @@ SENT = OPEN + '[串口发] ' + FRAME
 
 
 class Readiness(unittest.TestCase):
+    def test_history(self):
+        log = SENT + "[串口收] 'k'\n[串口收] 'private'\n[串口] 发送失败\n[兜底] 任务k 8s无回包\n"
+        self.assertEqual(serial_history(log), ['任务超时，触发兜底', '串口写入失败，等待重连',
+                                               'STM32 → Nano　k', '握手写入　987654321'])
+        self.assertEqual(len(serial_history(log*20)), 30)
+        self.assertEqual(serial_history("[串口发] 'foo' -> ff 00 fe"), [])
+
     def test_handshake(self):
         self.assertFalse(evidence(OPEN+'[握手] 已发送就绪信号 987654321')[1])
         self.assertEqual(evidence(SENT)[:3], ('ok', True, ''))

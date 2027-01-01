@@ -244,6 +244,14 @@ body.team{--rail:182px;--tray:46px;--edge:#263951;--cyan:#65dbfc;background:#0a1
 .team #last-event{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 .team #serial .grid{grid-template-columns:minmax(0,1fr)}
 .team #serial .feed{height:44vh}
+#match-serial .bar{flex-wrap:wrap;gap:8px}
+#match-serial .ms-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:8px;margin:12px 0}
+#match-serial .ms-fields>div{background:#0c1d31;border:1px solid #29405a;border-radius:8px;padding:10px;overflow-wrap:anywhere}
+#match-serial b{display:block;color:#65ead3;margin-top:5px;font-variant-numeric:tabular-nums}
+#match-serial .warn{color:#ffc475}
+#match-serial .ms-log{max-height:240px;overflow:auto;margin-top:8px}
+#match-serial .ms-row{display:grid;grid-template-columns:80px 1fr 1.3fr .9fr 1.4fr;gap:8px;padding:8px 0;border-bottom:1px solid #29405a;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+@media(max-width:650px){#match-serial .ms-row{grid-template-columns:1fr 1fr}#match-serial .ms-row span:last-child{grid-column:1/-1}}
 .team #nano-view:fullscreen,.screen:fullscreen{background:#091322;overflow:auto;padding:12px}
 .screen:fullscreen .monitor{height:75vh}
 .team dialog{background:#102338;color:#e7f2ff;width:min(520px,94vw);border:1px solid #375576;border-radius:14px}
@@ -1670,7 +1678,12 @@ async function stream(el,id,kind,controller){
  }
 }
 
-let panelVisible=true,matchPaused=false;
+let panelVisible=true,matchPaused=false,serialVisible=false,hostOrigin='';
+let handshake='',handshakeAt=0,serialHistory=null;
+function publishSerial(sample){
+ if(hostOrigin&&parent!==window&&window.name==='localVisionConsole')
+  parent.postMessage({type:'matchSerial',sample},hostOrigin);
+}
 const matchWatch=(()=>{
  const box=document.createElement('section');
  box.id='match-watch';box.hidden=true;
@@ -1739,9 +1752,15 @@ const matchWatch=(()=>{
   if(h[2]===255&&h[3]===254&&h[6]===89&&h[7]===89&&h[8]===66&&h[9]===49){
    try{meta=JSON.parse(new TextDecoder().decode(h.slice(10,4+h[4]*256+h[5])))}catch{}
   }
+  if(signal.aborted)return;
+  if(meta&&typeof meta.serial==='boolean'){
+   const {task,cmd,reply,ms,serial}=meta;
+   publishSerial({task,cmd,reply,ms,serial});
+  }
+  if(!panelVisible){last=Date.now();return}
   const bitmap=await createImageBitmap(blob);
   try{
-   if(signal.aborted)return;
+   if(signal.aborted||!panelVisible)return;
    const now=performance.now();frames++;last=Date.now();
    if(now-begin>=1000){fps=' · '+(1000*frames/(now-begin)).toFixed(1)+' FPS';frames=0;begin=now}
    const split=meta&&typeof meta.front==='boolean'&&['down','obstacle',null].includes(meta.right)&&bitmap.width%2===0;
@@ -1770,7 +1789,7 @@ const matchWatch=(()=>{
   const match=!!key&&(state?.vision==='match'||(!state&&retryAt&&root.classList.contains('match-view')));
   root.classList.toggle('match-view',match);box.hidden=!match;
   if(!match&&document.fullscreenElement&&box.contains(document.fullscreenElement))document.exitFullscreen().catch(()=>{});
-  if(!match||retryAt||matchPaused||!panelVisible||document.hidden||!root.classList.contains('on')){
+  if(!match||retryAt||matchPaused||(!panelVisible&&!serialVisible)||document.hidden||!root.classList.contains('on')){
    controller?.abort();controller=null;nextTry=0;
    if(last||match)clear(retryAt?'网络中断，正在重连':matchPaused?'网络延迟较高，优先确认控制权…':'预览已暂停');
   }else if(!controller&&Date.now()>=nextTry){
@@ -1821,7 +1840,12 @@ async function checkReady(force=false){
  if(force){clearReady();readyMessage('正在检查设备、标定文件和比赛进程…')}
  try{
   const data=await request('readiness','front');
-  if(seq===readySeq)drawReady(data);
+  if(seq===readySeq){
+   drawReady(data);
+   handshake=data.rows.find(row=>row[0]==='握手发送')?.[2]||'';
+   serialHistory=data.serialHistory??null;
+   handshakeAt=Date.now();
+  }
  }catch(e){if(seq===readySeq){clearReady();readyMessage((readyFailure?readyFailure+' · ':'')+'检查未完成 · '+e.message)}}
  finally{if(seq===readySeq){readyBusy=false;get('#ready-retry').disabled=readySwitch}}
 }
@@ -1837,6 +1861,7 @@ function syncReady(){
  get('#ready-check').disabled=get('#ready-log').disabled=pending;
  get('#ready-check').textContent=mode==='match'?'重新检查':'比赛就绪检查';
  if(mode!==readyMode){
+  handshake='';handshakeAt=0;serialHistory=null;
   readyFailure='';readyMode=mode;readySeq++;readyLast=0;readyBusy=false;clearReady();
   readyMessage(mode==='debug'?'切换前可先检查相机、串口和标定文件':mode?'正在核对比赛状态…':'连接中断，状态未确认');
  }
@@ -1897,7 +1922,7 @@ function update(){
  circlesUI.refresh();discUI.refresh();
  if(!studio.hidden&&(!key||state&&!state.cameras.down.active)){closeStudio();return}
  for(const el of grid.querySelectorAll('.screen'))el.classList.toggle('live-first',!!state?.cameras[el.dataset.cam]?.active);
- if(parent!==window&&window.name==='localVisionConsole'&&(!document.referrer||new URL(document.referrer).origin===consoleOrigin||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(document.referrer)))parent.postMessage({type:'visionState',teamMember:key.startsWith('session.')?state?.access?.member:'',height:root.offsetHeight+30,phase:retryAt?'连接中断，重试中':key?'正在验证':'等待登录',label:state?.vision==='match'?'比赛监看 · '+(liveMatch.map(id=>names[id]).join('、')||'预览'):state?(state.demo?'模拟 ':'视觉 ')+state.count+'/3':'',code:state?.cameras.front.result,
+ if(parent!==window&&window.name==='localVisionConsole'&&(!document.referrer||new URL(document.referrer).origin===consoleOrigin||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(document.referrer)))parent.postMessage({type:'visionState',serialHistory:serialVisible&&Date.now()-handshakeAt<25000?serialHistory:null,matchMode:!!key&&state?.vision==='match',handshake:Date.now()-handshakeAt<25000?handshake:'',teamMember:key.startsWith('session.')?state?.access?.member:'',height:root.offsetHeight+30,phase:retryAt?'连接中断，重试中':key?'正在验证':'等待登录',label:state?.vision==='match'?'比赛监看 · '+(liveMatch.map(id=>names[id]).join('、')||'预览'):state?(state.demo?'模拟 ':'视觉 ')+state.count+'/3':'',code:state?.cameras.front.result,
  metrics:state?.metrics,rtt:state?.rtt,owner:state?(state.access?.mine?'我':state.access?.occupied?(state.access.holder||'其他成员'):'空闲'):'',
  feeds:state?Object.fromEntries(ids.map(id=>{
  const c=state.cameras[id],el=grid.querySelector('[data-cam="'+id+'"]');
@@ -2684,7 +2709,12 @@ window.addEventListener('message',e=>{
    }
    return;
   }
-  if(e.data.type==='panelVisibility'){if(panelVisible!==!!e.data.visible){panelVisible=!!e.data.visible;update()}return}
+  if(e.data.type==='panelVisibility'){
+   hostOrigin=e.origin==='null'?'*':e.origin;
+   if(panelVisible!==!!e.data.visible||serialVisible!==!!e.data.serialVisible){
+    panelVisible=!!e.data.visible;serialVisible=!!e.data.serialVisible;update()
+   }
+   return}
   if(e.data.type==='selectCamera')chooseCamera(e.data);
   else if(e.data.code===''||/^[1-6]{3}\+[123]{3}\+[1-6]{3}\+[123]{3}$/.test(e.data.code)){get('#nano-code').value=e.data.code;targetSummary()}
  }
@@ -2737,7 +2767,62 @@ $('goto-map').onclick=()=>{go('chassis');base.select(0)};
 $('route-map-card').querySelector('.bar').append(button('调试选中路线',()=>base.select(2)));
 const grid=q('#serial>.grid'),code=q('main>.code'),guide=q('#serial>details');
 $('serial').append(code,q('main>p.muted'));
-groups('serial',['串口收发','实时数据','固件管理','源码编辑'],[[grid.children[0],grid.children[2]],[grid.children[1]],[guide],[code]]);
+const commPanel=make('section','card');
+commPanel.id='match-serial';
+commPanel.innerHTML='<div class="bar"><h2>Jetson ↔ STM32 实时通信</h2><span class="muted" role="status"></span><button class="btn" type="button">前往视觉调试</button></div>'+
+ '<div class="body"><div class="ms-fields"></div><div class="muted ms-hand"></div>'+
+ '<p class="muted">随比赛预览更新，无需 DAPLink。回包由 Nano 记录，未验证主控是否收到。</p>'+
+ '<strong>最近通信</strong><div class="muted">保留本页在 04 监看或本栏收到的最近 30 条变化，按电脑接收时间排列。断流可能漏记，刷新清空。</div>'+
+ '<div class="ms-log"></div><details hidden class="ms-archive"><summary>本次比赛串口日志 · 最近 30 条（随就绪检查更新）</summary><div class="ms-log"></div></details></div>';
+commPanel.querySelector('button').onclick=()=>go('nano-view');
+const commValues=['当前任务','最近指令','Nano 回包','处理耗时','结果提示'].map(label=>{
+ const cell=make('div','muted',label),v=make('b','','—');
+ cell.append(v);commPanel.querySelector('.ms-fields').append(cell);return v;
+});
+const commLog=commPanel.querySelector('.ms-log'),commStatus=commPanel.querySelector('[role=status]');
+const archive=commPanel.querySelector('.ms-archive');
+let lastSample=0,previousSample='',simulated=false,archiveMark='';
+function showArchive(rows){
+ const mark=JSON.stringify(rows||[]);
+ if(mark===archiveMark)return;
+ archiveMark=mark;archive.hidden=!rows?.length;
+ archive.lastChild.replaceChildren(...(rows||[]).slice(0,30).map(line=>make('div','muted',line)));
+}
+function resetSerial(){
+ lastSample=0;previousSample='';simulated=false;
+ showArchive(null);commLog.replaceChildren();for(const v of commValues)v.textContent='—';
+}
+function serialStatus(){
+ showArchive(data?.matchMode&&Date.now()-last<8500?data.serialHistory:null);
+ const fresh=lastSample&&Date.now()-lastSample<4500&&Date.now()-last<8500&&data?.matchMode;
+ commStatus.textContent=frame.hidden||!data?'请到 04 连接并登录视觉服务':
+  data.phase==='连接中断，重试中'?'连接中断，正在重试':!data.label?'请到 04 登录视觉服务':!data.matchMode?'当前未进入比赛模式':
+  !fresh?'等待比赛数据 · 已有记录仅供回看':simulated?'模拟指令 · 非串口':'实时 · 只读';
+ commStatus.classList.toggle('warn',!fresh||simulated);
+ commPanel.querySelector('.ms-hand').textContent='握手发送　'+(simulated?'模拟模式':data?.matchMode&&Date.now()-last<8500&&data.handshake||'待核实');
+ if(!fresh)for(const v of commValues)v.textContent='—';
+}
+function serialSample(d){
+ const {cmd,reply,ms,task}=d;
+ simulated=!d.serial;lastSample=Date.now();
+ const name=c=>({'1':'扫码','7':'圆环定位','8':'圆环精调','9':'码垛','0':'码垛精调',k:'避障一区',l:'避障二区',p:'避障',g:'码垛中心',d:'偏航角',x:'圆盘对准',r:'重置'})[c]||(/^[234abc]$/.test(c)?'物料识别':/^[mno]$/.test(c)?'码垛判色':c);
+ const obstacle=cmd==='k'||cmd==='l',zero=reply==='000000000';
+ const failed=obstacle?reply==='900000000':zero&&cmd!=='0'&&cmd!=='d';
+ const outcome=simulated?'模拟':!cmd?'等待指令':reply==null?'等待回包':failed?(ms>=8000?'疑似超时':'识别失败'):obstacle&&zero?'无障碍':zero&&cmd==='0'?'占位回包':'已记录回包';
+ const duration=Number.isFinite(ms)?ms+' ms':'—';
+ [task?name(task):'待命',cmd||'—',reply??'—',duration,outcome].forEach((v,i)=>commValues[i].textContent=v);
+ commValues[4].classList.toggle('warn',failed||simulated);
+ const mark=JSON.stringify([cmd,reply,ms,d.serial]);
+ if(cmd&&mark!==previousSample){
+  const row=make('div','ms-row'+(failed||simulated?' warn':''));
+  for(const v of [new Date().toLocaleTimeString('zh-CN',{hour12:false}),cmd+' · '+name(cmd),'回包 '+(reply??'—'),duration,outcome])row.append(make('span','',v));
+  commLog.prepend(row);if(commLog.children.length>30)commLog.lastChild.remove();
+ }
+ previousSample=mark;
+}
+groups('serial',['串口收发','实时数据','固件管理','源码编辑'],[[grid.children[0],grid.children[2]],[commPanel,grid.children[1]],[guide],[code]]);
+grid.prepend(commPanel);
+new MutationObserver(()=>{visibility();serialStatus()}).observe(commPanel,{attributes:true,attributeFilter:['class']});
 guide.open=true;$('code-details').open=true;
 const armBar=make('div','subnav');$('arm').prepend(armBar);
 armBar.append(button('查看动作回传',()=>$('arm-feed').scrollIntoView({block:'center'})));
@@ -3098,13 +3183,19 @@ new ResizeObserver(scheduleReadyBounds).observe(frame);
 function visibility(){
  scheduleReadyBounds();
  if(frame.hidden||!frame.src.startsWith('http'))return;
- frame.contentWindow.postMessage({type:'panelVisibility',visible:visible()},new URL(frame.src).origin)
+ frame.contentWindow.postMessage({type:'panelVisibility',visible:visible(),serialVisible:!document.hidden&&$('serial').classList.contains('on')&&!commPanel.classList.contains('xxhide')},new URL(frame.src).origin)
 }
 frame.addEventListener('load',visibility);document.addEventListener('visibilitychange',visibility);
-new MutationObserver(()=>{data=null;confirmed.clear();last=0;history=[]}).observe(frame,{attributes:true,attributeFilter:['src']});
+new MutationObserver(()=>{data=null;confirmed.clear();last=0;history=[];resetSerial();serialStatus()}).observe(frame,{attributes:true,attributeFilter:['src']});
 window.addEventListener('message',e=>{
- if(frame.hidden||e.source!==frame.contentWindow||e.data?.type!=='visionState'||e.origin!==new URL(frame.src).origin)return;
- scheduleReadyBounds();const d=e.data;if(!data)visibility();last=Date.now();data=d;
+ if(frame.hidden||e.source!==frame.contentWindow||!frame.src.startsWith('http')||e.origin!==new URL(frame.src).origin)return;
+ if(e.data?.type==='matchSerial'){
+  if(data?.matchMode&&e.data.sample&&typeof e.data.sample.serial==='boolean'){serialSample(e.data.sample);serialStatus()}
+  return;
+ }
+ if(e.data?.type!=='visionState')return;
+ if((lastSample||archiveMark.length>2)&&!e.data.matchMode&&e.data.phase!=='连接中断，重试中')resetSerial();
+ scheduleReadyBounds();const d=e.data;if(!data)visibility();last=Date.now();data=d;serialStatus();
  if(d.feeds&&d.label){
   for(const [id,c] of Object.entries(d.feeds)){
    if(!c.confirmed||!c.result)continue;
@@ -3119,6 +3210,7 @@ const set=(id,v)=>{const el=$(id);if(el.textContent!==String(v))el.textContent=v
 
 const unit=(v,u)=>typeof v==='number'&&Number.isFinite(v)||u===' GiB'&&typeof v==='string'&&/^[0-9.]+ \/ [0-9.]+$/.test(v)?v+u:'—';
 function refresh(){
+ serialStatus();
  const now=Date.now(),live=last&&(now-last<8000||(!data?.label&&data?.phase==='等待登录'))?data:null;
  if(prefs.classList.contains('on')){
   set('endpoint',frame.hidden?'未连接':$('nano-connection-state').textContent);set('fw-state',backend?'已连接':'未连接');set('versions',db.plans.length);set('log-count',db.events.length)
