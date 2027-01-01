@@ -6,7 +6,7 @@ slots = threading.BoundedSemaphore(6)
 
 
 class Encoder:
-    def __init__(self, image, max_width=1280):
+    def __init__(self, image, max_width=1280, reduced=False):
         import gi
         gi.require_version('Gst', '1.0')
         from gi.repository import Gst
@@ -16,6 +16,12 @@ class Encoder:
         width = min(w, max_width, 1280)
         self.size = (width, int(round(h * width / w / 2)) * 2)
         bitrate = {320:150000, 640:360000}.get(max_width, 950000)
+        self.max_width = max_width
+        self.reduced = reduced
+        self.since = None
+        self.retry_after = 0
+        if reduced:
+            bitrate = int(bitrate*.70)
         self.pipe = Gst.parse_launch(
             'appsrc name=input is-live=true format=time block=false '
             'caps=video/x-raw,format=I420,width={0},height={1},framerate=12/1 '
@@ -30,6 +36,36 @@ class Encoder:
         if self.pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self.close()
             raise RuntimeError('NVENC unavailable')
+
+    def encode_relay(self, image, rtt, now):
+        # This Jetson's NVENC bitrate is writable only in NULL/READY.
+        # Switch at a GOP boundary after sustained pressure or recovery.
+        change = rtt < .16 if self.reduced else rtt > .24
+        if not change or now < self.retry_after:
+            self.since = None
+        elif self.since is None:
+            self.since = now
+        elif self.seq % 12 == 0 and now-self.since >= (5 if self.reduced else 2):
+            self.retry_after = now+8
+            self.since = None
+            if slots.acquire(False):
+                candidate = None
+                try:
+                    candidate = Encoder(image, self.max_width, not self.reduced)
+                    data = candidate.encode(image)
+                    if any(data[i+3] & 31 == 5 for i in range(len(data)-3)
+                           if data[i:i+3] == b'\x00\x00\x01'):
+                        self.pipe, candidate.pipe = candidate.pipe, self.pipe
+                        self.src, self.sink = candidate.src, candidate.sink
+                        self.seq, self.reduced = candidate.seq, candidate.reduced
+                        return data
+                except Exception as exc:
+                    print('Preview bitrate switch skipped:', type(exc).__name__, flush=True)
+                finally:
+                    if candidate is not None:
+                        candidate.close()
+                    slots.release()
+        return self.encode(image)
 
     def encode(self, image):
         gst = self.gst

@@ -26,6 +26,9 @@ class Fake:
         self.seq += 1
         return b'video'
 
+    def encode_relay(self, image, rtt, now):
+        return self.encode(image)
+
     def close(self):
         pass
 

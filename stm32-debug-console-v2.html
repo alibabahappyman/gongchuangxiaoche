@@ -1454,6 +1454,7 @@ async function previewWorker({data:{canvas,url,headers}}){
  const stats={received:0,decoded:0,frames:0,maxGap:0,resets:0};
  try{
   if(!self.VideoDecoder||!self.EncodedVideoChunk||!self.requestAnimationFrame)throw Error('unsupported');
+  postMessage({ready:true});
   await playHD(stats,null,null,new AbortController().signal,headers,null,stamp=>{
    postMessage({...stats,stamp});
    stats.received=stats.decoded=stats.frames=stats.maxGap=stats.resets=0;
@@ -1481,6 +1482,7 @@ async function playPreview(el,id,kind,signal,headers,text,watchdog){
     worker.onerror=e=>{e.preventDefault();reject(Error('worker failed'))};
     worker.onmessage=({data:d})=>{
      if(signal.aborted)return;
+     if(d.ready){clearTimeout(timer);return}
      if(d.error!==undefined){
       disconnected=el.videoCanvas===canvas&&!d.failed;
       reject(Error(d.error));
@@ -1567,8 +1569,11 @@ async function playHD(el,id,kind,signal,headers,text,watchdog,surface=null,url='
   }});
   const config={codec:'avc1.42E01F',optimizeForLatency:true};
   // Default decoding on some PCs releases up to a GOP at once. Prefer
-  // software in dedicated workers only; the main-thread fallback stays automatic.
-  if(surface)config.hardwareAcceleration='prefer-software';
+  // software on both paths when supported, including after worker fallback.
+  const preferred={...config,hardwareAcceleration:'prefer-software'};
+  if(!VideoDecoder.isConfigSupported||(await VideoDecoder.isConfigSupported(preferred).catch(()=>null))?.supported){
+   Object.assign(config,preferred);
+  }
   await readLiveFrames(response.body,child.signal,null,true,()=>{el.received++;el.packetAt=Date.now()},(packet,stamp)=>{
    const n=new DataView(packet.buffer).getUint32(0),data=packet.subarray(4);
    const at=performance.now();

@@ -15,6 +15,13 @@ import camera_fanout as relay
 
 
 class WindowTests(unittest.TestCase):
+    def test_recovery_after_stalled_window(self):
+        w = nano.UploadWindow()
+        for delay in [.1]*6 + [3.3]*3 + [.1]*5:
+            w.pending.append(0)
+            w.acknowledged(delay)
+        self.assertLess(w.interval, .1)
+
     def test_backoff_and_recovery(self):
         w = nano.UploadWindow()
         for delay in [.6]*8 + [.06]*30:
@@ -78,6 +85,13 @@ class WindowTests(unittest.TestCase):
 
 
 class BudgetTests(unittest.TestCase):
+    def test_isolated_stall_and_short_spike(self):
+        b = nano.RelayBudget()
+        for t in range(5):
+            for cam in ('front','down','obstacle'):
+                b.pace(cam, cam, 3000, .6 if cam=='front' or t==2 else .22, t)
+        self.assertEqual(b.rate,2100000)
+
     def test_priority_expiry_and_mixed_codecs(self):
         budget = nano.RelayBudget()
         def pace(feed, t=1):

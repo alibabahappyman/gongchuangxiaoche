@@ -142,7 +142,8 @@ class RelayBudget:
         self.focus = {}
         self.rate = 2100000
         self.tick = None
-        self.worst = 0
+        self.samples = {}
+        self.slow = 0
 
     def select(self, client, name, mine, now):
         with self.guard:
@@ -153,22 +154,28 @@ class RelayBudget:
     def remove(self, feed):
         with self.guard:
             self.feeds.pop(feed, None)
+            self.samples.pop(feed, None)
             if not self.feeds:
-                self.tick, self.worst, self.rate = None, 0, 2100000
+                self.tick, self.slow, self.rate = None, 0, 2100000
 
     def pace(self, feed, name, size, rtt, now):
         with self.guard:
             self.feeds[feed] = name
             if self.tick is None:
                 self.tick = now
-            self.worst = max(self.worst, rtt or 0)
-            # Adjust once per second across all streams.
+            if rtt:
+                self.samples[feed] = rtt
+            # One vote per feed, so a single stalled camera cannot throttle all three.
             if now-self.tick >= 1:
-                if self.worst > .32:
+                values = sorted(self.samples.values())
+                typical = values[(len(values)-1)//2] if values else 0
+                self.slow = self.slow+1 if typical > .32 else 0
+                if self.slow >= 2:
                     self.rate = max(750000, int(self.rate*.78))
-                elif 0 < self.worst < .18:
-                    self.rate = min(3400000, self.rate+120000)
-                self.tick, self.worst = now, 0
+                elif 0 < typical < .20:
+                    self.rate = min(3400000, self.rate+240000)
+                self.tick = now
+                self.samples.clear()
             active = set(self.feeds.values())
             votes = [(owner, cam) for end, cam, owner in self.focus.values()
                      if end > now and cam in active]
@@ -196,14 +203,20 @@ class UploadWindow:
 
     def acknowledged(self, now):
         sample = now - self.pending.popleft()
-        self.rtt = sample if self.rtt is None else .75*self.rtt + .25*sample
+        # A single outage can produce three late ACKs. Bound their effect
+        # and use fresh, fast ACKs to resume promptly after the queue drains.
+        sample = min(sample, 1.2)
+        if self.rtt is None:
+            self.rtt = sample
+        else:
+            self.rtt += (.55 if sample < self.rtt else .25)*(sample-self.rtt)
         # Reserve one slot for jitter. Drop stale inputs before encoding.
         # Back off before a shared tunnel fills up with three simultaneous feeds.
         budget = self.depth - 1
-        if self.rtt > .35:
-            budget = min(budget, 2 if self.rtt < .65 else 1)
+        if self.rtt >= .65:
+            budget = 1
         target = min(.8, max(.04, self.rtt/budget))
-        weight = .55 if target > self.interval else .16
+        weight = .55 if target > self.interval else .50
         self.interval += weight*(target-self.interval)
 
     def ready(self, sock):
@@ -337,6 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         if not slots.acquire(False):
             return self.reply({},503)
         encoder = prev = None
+        wire_seq = 0
         window = UploadWindow(3, self.path.split("/")[-1]) if self.headers.get('X-Relay-Window')=='ack-v1' else None
         self.close_connection = True
         try:
@@ -355,12 +369,16 @@ class Handler(BaseHTTPRequestHandler):
                 if encoder is None:
                     encoder = Encoder(image, PROFILES[cam.profile][0])
                 stamp = int(time.time()*1000)
-                data = encoder.encode(image)
+                if window and window.rtt is not None:
+                    data = encoder.encode_relay(image, window.rtt, time.monotonic())
+                else:
+                    data = encoder.encode(image)
                 with lock:
                     team.refresh()
                     if not self.identify(supplied):
                         return
-                if encoder.seq==1:
+                wire_seq += 1
+                if wire_seq==1:
                     self.send_response(200)
                     self.send_header('X-Preview-Codec','avc1-annexb')
                     self.send_header('X-Frame-Time','ms')
@@ -374,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
                 if window:
                     window.sent(len(data)+16)
                     window.next_send = max(window.next_send, due)
-                self.wfile.write(struct.pack('>IQI',len(data)+4,stamp,encoder.seq)+data)
+                self.wfile.write(struct.pack('>IQI',len(data)+4,stamp,wire_seq)+data)
         except OSError:
             pass
         except Exception as exc:
