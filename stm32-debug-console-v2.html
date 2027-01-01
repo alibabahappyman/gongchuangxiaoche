@@ -1566,6 +1566,9 @@ async function playHD(el,id,kind,signal,headers,text,watchdog,surface=null,url='
    if(!raf)raf=requestAnimationFrame(paint);
   }});
   const config={codec:'avc1.42E01F',optimizeForLatency:true};
+  // Default decoding on some PCs releases up to a GOP at once. Prefer
+  // software in dedicated workers only; the main-thread fallback stays automatic.
+  if(surface)config.hardwareAcceleration='prefer-software';
   await readLiveFrames(response.body,child.signal,null,true,()=>{el.received++;el.packetAt=Date.now()},(packet,stamp)=>{
    const n=new DataView(packet.buffer).getUint32(0),data=packet.subarray(4);
    const at=performance.now();
