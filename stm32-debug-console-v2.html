@@ -329,6 +329,43 @@ body.team,body.team.compact{--rail:0px}
 #match-watch .featured:fullscreen{display:flex;flex-direction:column;background:#050b13}
 #match-watch .featured:fullscreen canvas{flex:1;min-height:0;height:0;max-height:none}
 @media(max-width:700px){#match-watch .source{padding:6px;font-size:12px}#match-watch .match-grid{gap:4px}}
+
+#probe-panel{container-type:inline-size;color:#e4efff}
+#probe-panel summary.bar{display:flex;gap:12px;justify-content:start;cursor:pointer}
+#probe-panel summary::-webkit-details-marker{display:none}
+#probe-panel summary::before{content:'›';color:#64dcff;font:24px/1 Arial}
+#probe-panel[open] summary::before{transform:rotate(90deg)}
+#probe-panel summary span,#probe-panel small,.probe-guide,.probe-empty,.probe-meta{font-size:13px;color:#a1b9d2}
+.probe-body{padding:18px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.probe-toolbar,.probe-head,.probe-meta,.probe-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.probe-toolbar label,.probe-title{font-size:15px;font-weight:600}
+#probe-code{background:#09192b;border:1px solid #375675;color:#effaff;border-radius:7px;padding:9px 12px;font:16px Consolas,monospace;width:19ch;max-width:100%;box-sizing:border-box}
+#probe-code::placeholder{color:#819ab3}
+#probe-panel .btn{font-size:14px;padding:9px 12px}
+#probe-buttons{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.probe-group,.probe-monitor{background:#0c1b2e;border:1px solid #2b4560;border-radius:10px}
+.probe-group{padding:12px;display:grid;align-content:start;gap:8px}
+.probe-title{margin:1px 0 5px}
+.probe-title span{color:#62dbff;font:13px Consolas,monospace}
+#probe-buttons .btn{display:flex;align-items:center;justify-content:space-between;background:#182f49;border:1px solid #304d6c;color:#e2efff;min-height:42px}
+#probe-buttons kbd{font:600 15px Consolas,monospace;color:#81e3ff;background:#0b2035;border-radius:5px;min-width:24px;line-height:24px}
+#probe-buttons .btn:is(:hover,:focus-visible,.chosen){background:#19445d;border-color:#62dcff}
+#probe-panel.running #probe-buttons .btn:not(.chosen){opacity:.55;cursor:wait}
+.probe-group small{margin-top:3px;line-height:1.5}
+.probe-head{padding:11px 15px;border-bottom:1px solid #29435e;background:#152b44;border-radius:10px 10px 0 0}
+#probe-status{font-size:14px;color:#86def8;flex:1;min-width:120px;overflow-wrap:anywhere}
+#probe-status::before{content:'●';font-size:10px;margin-right:7px}
+#probe-cancel:not(:disabled),.probe-meta .fail{color:#ffb1a8;border-color:#b26363}
+.probe-empty{text-align:center;padding:26px 8px}
+.probe-meta,.probe-packet,.probe-value{padding:12px 16px}
+.probe-packet{border-top:1px solid #29435e;display:grid;gap:8px}
+.probe-packet .probe-meta,.probe-packet .probe-value{padding:0}
+.probe-value,.probe-meta .pass{color:#68e6c1}
+.probe-wire{display:grid;grid-template-columns:155px 1fr;color:#adc6df;font-size:14px}
+.probe-wire code{font:15px/1.5 Consolas,monospace;color:#e4efff}
+@container (max-width:970px){#probe-buttons{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (max-width:620px){#probe-buttons{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.probe-group{padding:8px}.probe-body{padding:10px}.probe-wire{grid-template-columns:1fr}.probe-head strong{width:100%}.probe-toolbar label{width:100%}#probe-code{flex:1;min-width:130px}#probe-panel .btn{padding:7px}.probe-title{gap:5px;font-size:14px}}
+@container (max-width:330px){#probe-buttons{grid-template-columns:1fr}}
 </style></head><body><main class="wrap"><div class="dock"><header class="head"><h1>搬运小车 · 调试台</h1><div class="signals"><span id="mcu-led">STM32</span><span id="imu-led">陀螺仪</span><span id="snap-led">状态帧</span><span id="cam-led">视觉未连接</span></div><output id="pose" title="固件 direct_x、direct_y（毫米）及陀螺仪航向">X —　Y —　Yaw —</output><div class="tools"><span class="badge" id="status">串口未连接</span><button class="btn primary" id="connect">连接 DAPLink</button><button class="btn" id="disconnect" disabled>断开</button><button class="btn danger" id="stop" disabled>停止运动</button></div></header><nav class="nav" aria-label="调试模块"><button class="tab " data-view="flow"><i>01</i>流程控制</button><button class="tab on" data-view="chassis"><i>02</i>底盘控制</button><button class="tab " data-view="arm"><i>03</i>机械臂与云台</button><button class="tab " data-view="nano-view"><i>04</i>视觉调试</button><button class="tab " data-view="tasks"><i>05</i>任务与参数管理</button><button class="tab " data-view="serial"><i>06</i>参数与状态</button></nav></div>
 <section class="view" id="flow"><div class="flow-grid"><div id="flow-main"></div><div id="flow-side"><div class="card"><div class="bar"><h2>路线预览</h2><button class="btn" id="goto-map">查看场地地图 →</button></div><div class="body muted">点击已选路线可在底盘页查看格子和单段参数。<div id="route-summary"></div></div></div></div></div></section>
 <section class="view" id="tasks">
@@ -2983,13 +3020,14 @@ function teamRequest(payload,probeCall=false){
 }
 
 const panel=make('details','card');panel.id='probe-panel';
-panel.innerHTML='<summary class="bar" style="display:list-item;cursor:pointer"><strong>分段视觉联调</strong> · 视觉通信监控</summary>'+
- '<div class="body"><p class="muted">仅静止测试 · 连接 DAPLink，登录并取得控制权，切到调试模式并关闭预览相机。每次独占一路相机，不执行运动。</p>'+
- '<div class="tools"><label>本次任务码 <input id="probe-code" maxlength="15" placeholder="123+231+312+123"></label><button class="btn" id="probe-copy">复制当前任务码</button></div>'+
- '<p class="muted">仅物料任务使用手填码。扫码会实读二维码，分两次回传。圆盘判色需观察到物料从运动到停止。</p>'+
- '<div id="probe-buttons" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px"></div>'+
- '<p class="rowx"><button class="btn" disabled id="probe-cancel">取消联调</button><span role="status" id="probe-status">等待选择任务</span></p>'+
- '<h3>视觉通信监控</h3><div id="probe-result" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8">尚无本次联调记录</div></div>';
+panel.innerHTML=`<summary class="bar"><strong>分段视觉联调</strong><span>静止测试 · 不执行运动</span></summary>
+<div class="probe-body">
+ <div class="probe-toolbar"><label for="probe-code">本次任务码</label><input id="probe-code" maxlength="15" placeholder="123+231+312+123"><button class="btn" id="probe-copy">复制当前任务码</button><small>仅物料任务需要填写</small></div>
+ <div id="probe-buttons"></div>
+ <div class="probe-guide">连接 DAPLink，登录并取得控制权，切至调试模式后关闭所有预览相机。点击任务即开始联调。</div>
+ <section class="probe-monitor"><div class="probe-head"><strong>视觉通信监控</strong><span id="probe-status" role="status">等待选择任务</span><button class="btn" disabled id="probe-cancel">取消联调</button></div>
+ <div id="probe-result"><div class="probe-empty">选择上方任务后，这里会显示指令、回包和耗时</div></div></section>
+</div>`;
 frame.before(panel);
 $('probe-copy').onclick=()=>$('probe-code').value=$('task-input').value.trim();
 const probeGroups=[
@@ -2997,10 +3035,17 @@ const probeGroups=[
  ['朝下对中',[['x','圆盘'],['7','粗调'],['7fine','细调']]],
  ...['234','abc','mno'].map((group,i)=>[['圆盘第一轮','圆盘第二轮','色环取料'][i],[...group].map((c,j)=>[c,'物料 '+(j+1)])])
 ];
-for(const [name,items] of probeGroups){
- const box=make('div');box.append(make('strong','',name));
- const row=make('div','rowx');box.append(row);$('probe-buttons').append(box);
- for(const [task,label] of items)row.append(button(label+' · '+task[0],()=>runProbe(task,name+' · '+label)));
+for(const [index,[name,items]] of probeGroups.entries()){
+ const box=make('section','probe-group');
+ const title=make('div','probe-title',name);
+ title.prepend(make('span','',String(index+1).padStart(2,'0')));
+ box.append(title);$('probe-buttons').append(box);
+ for(const [task,label] of items){
+  const btn=button(label,()=>runProbe(task,name+' · '+label,btn));
+  btn.append(make('kbd','',task[0]));
+  box.append(btn);
+ }
+ box.append(make('small','',['实扫二维码，分两次回传','粗调、细调均发送 7','物料从运动到停止后判色','物料从运动到停止后判色','按第二批顺序查找物料'][index]));
 }
 let job=null;
 function decodeProbe(c,v){
@@ -3016,23 +3061,29 @@ function decodeProbe(c,v){
  return 'X '+Number(v.slice(0,4))+' · Y '+Number(v.slice(4,8))+' · 末位 '+v[8];
 }
 function renderProbe(j){
- const d=j.data,rows=[j.name+'  /  '+({front:'扫码相机',down:'朝下相机',obstacle:'避障相机'}[d.camera]||'相机未确认')+
- (d.color?'  /  目标色 '+({red:'红',yellow:'黄',green:'绿',blue:'蓝',black:'黑',light_blue:'浅蓝'}[d.color]||d.color):'')];
+ const d=j.data,output=$('probe-result');
+ const color=({red:'红',yellow:'黄',green:'绿',blue:'蓝',black:'黑',light_blue:'浅蓝'})[d.color]||d.color;
+ const camera=({front:'扫码相机',down:'朝下相机',obstacle:'避障相机'})[d.camera]||'等待相机就绪';
+ output.replaceChildren(make('div','probe-meta',j.name+'  /  '+camera+(color?'  /  目标色 '+color:'')));
  j.packets.forEach((p,i)=>{
   const e=d.events?.[i]||{},hex=v=>v?v.toUpperCase().match(/../g).join(' '):'未确认';
   const ok=p.tx&&p.rx&&p.ack&&e.rx&&e.tx;
   p.verdict=!ok?'未确认':p.tx===e.rx&&e.tx==='ff'+p.rx+'fe'?'一致':'不一致';
-  rows.push('第 '+(i+1)+' 包 · '+p.verdict+'  /  Nano 耗时 '+(e.ms==null?'未确认':e.ms+' ms')+'  /  网页往返 '+(p.elapsed==null?'未确认':p.elapsed+' ms'),
-   'STM32 发  '+hex(p.tx)+'    →    Nano 收  '+hex(e.rx),
-   'Nano 发  '+hex(e.tx),'STM32 收（去掉 FF / FE）  '+hex(p.rx));
+  const packet=make('div','probe-packet'),head=make('div','probe-meta','第 '+(i+1)+' 包');
+  const ms=v=>v==null?'—':v+' ms';
+  head.append(make('b',!ok?'':p.verdict==='一致'?'pass':'fail',p.verdict),make('span','','Nano 耗时 '+ms(e.ms)+' · 网页往返 '+ms(p.elapsed)));
+  packet.append(head);
+  for(const [label,value] of [['STM32 发',p.tx],['Nano 收',e.rx],['Nano 发',e.tx],['STM32 收（去帧头尾）',p.rx]]){
+   const row=make('div','probe-wire',label);row.append(make('code','',hex(value)));packet.append(row);
+  }
   if(p.rx){
    const raw=String.fromCharCode(...p.rx.match(/../g).map(x=>parseInt(x,16)));
-   p.value=decodeProbe(j.task[0],raw);rows.push(raw+'  ·  '+p.value);
+   p.value=decodeProbe(j.task[0],raw);packet.append(make('div','probe-value',raw+'  ·  '+p.value));
   }
+  output.append(packet);
  });
  if(j.task==='1'&&j.packets.length===2&&j.packets.every(p=>p.verdict==='一致'&&/^\d{3}\+\d{3}$/.test(p.value)))
-  rows.push('实扫任务码  '+j.packets.map(p=>p.value).join('+'));
- $('probe-result').textContent=rows.join('\n');
+  output.append(make('strong','probe-value','实扫任务码  '+j.packets.map(p=>p.value).join('+')));
 }
 function cancelProbe(){if(job)job.error='已取消联调'}
 $('probe-cancel').onclick=cancelProbe;
@@ -3049,7 +3100,7 @@ window.addEventListener('probeLine',({detail:s})=>{
  if(s==='OK,CAMERA,PROBE')p.ack=true;
  renderProbe(job);
 });
-async function runProbe(task,name){
+async function runProbe(task,name,selected){
  const say=t=>$('probe-status').textContent=t,code=$('probe-code').value.trim();
  if(job||moving||taskWritePending||busy)return say('请等待当前操作结束');
  if(!ready||!connected||!writer)return say('请先连接 DAPLink 串口');
@@ -3058,6 +3109,7 @@ async function runProbe(task,name){
  if('234abcmno'.includes(task)&&!/^[1-6]{3}\+[123]{3}\+[1-6]{3}\+[123]{3}$/.test(code))return say('请先填写有效的四组任务码');
  if(!confirm('确认小车静止、无任务运行，开始 '+name+'？'))return;
  const j=job={task,name,packets:[],data:{},gen:generation,writer};
+ panel.classList.add('running');selected.classList.add('chosen');
  probing=true;controls();renderProbe(j);$('probe-cancel').disabled=false;
  const check=()=>{
   if(j.error||!connected||!ready||j.writer!==writer||generation!==j.gen||moving)throw Error(j.error||'连接或设备状态变化，已中止');
@@ -3092,6 +3144,7 @@ async function runProbe(task,name){
  finally{
   if(j.packets.length&&!j.packets.at(-1).ack&&connected&&writer===j.writer&&probeSupported)await send('DBG,CAMERA,CANCEL').catch(error);
   if(j.token&&generation===j.gen)await teamRequest({op:'cancel',token:j.token},true).catch(()=>{ $('probe-status').textContent+=' · Nano 退出未确认' });
+  panel.classList.remove('running');selected.classList.remove('chosen');
   job=null;probing=false;controls();$('probe-cancel').disabled=true;
  }
 }
