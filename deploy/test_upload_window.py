@@ -75,3 +75,45 @@ class WindowTests(unittest.TestCase):
                 for server in [proxy, origin]:
                     server.shutdown()
                     server.server_close()
+
+
+class BudgetTests(unittest.TestCase):
+    def test_priority_expiry_and_mixed_codecs(self):
+        budget = nano.RelayBudget()
+        def pace(feed, t=1):
+            return budget.pace(feed, feed.split('.')[0], 10000, .1, t)
+        for name in ('down','obstacle','front'):
+            pace(name)
+        budget.select('viewer','front',False,1)
+        budget.select('controller','down',True,1)
+        self.assertAlmostEqual(pace('down')*2, pace('front'))
+        self.assertEqual(pace('front'), pace('obstacle'))
+        pace('down.jpeg')
+        self.assertEqual(pace('down'), pace('front'))
+        budget.remove('down.jpeg')
+        budget.select('controller','obstacle',True,2)
+        self.assertAlmostEqual(pace('obstacle',2)*2, pace('down',2))
+        self.assertEqual(pace('obstacle',8), pace('down',8))
+
+    def test_rate_and_cleanup(self):
+        b = nano.RelayBudget()
+        for t in range(10):
+            b.pace('a','down',10000,.5,t)
+        self.assertEqual(b.rate,750000)
+        for t in range(10,40):
+            b.pace('a','down',10000,.08,t)
+        self.assertEqual(b.rate,3400000)
+        b.remove('a')
+        self.assertFalse(b.feeds)
+        self.assertEqual(b.rate,2100000)
+
+    def test_pacing_uses_payload_and_skips_direct(self):
+        with patch.object(nano, 'relay_budget', nano.RelayBudget()):
+            direct = nano.UploadWindow()
+            direct.sent(100000)
+            self.assertFalse(nano.relay_budget.feeds)
+            w = nano.UploadWindow(camera='front')
+            w.sent(100000)
+            self.assertGreater(w.next_send-w.pending[0],.3)
+            w.close()
+            self.assertFalse(nano.relay_budget.feeds)

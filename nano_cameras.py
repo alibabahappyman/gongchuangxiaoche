@@ -134,9 +134,60 @@ def page():
             +panel+'</main><script>'+script).encode()
 
 
+class RelayBudget:
+    """Shared payload budget for ECS feeds only. All rates in bits/s."""
+    def __init__(self):
+        self.guard = threading.Lock()
+        self.feeds = {}
+        self.focus = {}
+        self.rate = 2100000
+        self.tick = None
+        self.worst = 0
+
+    def select(self, client, name, mine, now):
+        with self.guard:
+            self.focus = {k:v for k,v in self.focus.items() if v[0] > now and k != client}
+            if name in ('front', 'down', 'obstacle') and len(self.focus) < 64:
+                self.focus[client] = (now+5, name, mine)
+
+    def remove(self, feed):
+        with self.guard:
+            self.feeds.pop(feed, None)
+            if not self.feeds:
+                self.tick, self.worst, self.rate = None, 0, 2100000
+
+    def pace(self, feed, name, size, rtt, now):
+        with self.guard:
+            self.feeds[feed] = name
+            if self.tick is None:
+                self.tick = now
+            self.worst = max(self.worst, rtt or 0)
+            # Adjust once per second across all streams.
+            if now-self.tick >= 1:
+                if self.worst > .32:
+                    self.rate = max(750000, int(self.rate*.78))
+                elif 0 < self.worst < .18:
+                    self.rate = min(3400000, self.rate+120000)
+                self.tick, self.worst = now, 0
+            active = set(self.feeds.values())
+            votes = [(owner, cam) for end, cam, owner in self.focus.values()
+                     if end > now and cam in active]
+            priority = {cam for owner, cam in votes if owner} or {cam for _, cam in votes}
+            # Concurrent JPEG/AVC and overlay feeds share the camera allocation.
+            weight = 2 if name in priority else 1
+            streams = sum(cam == name for cam in self.feeds.values())
+            share = self.rate*weight/((len(active)+len(priority))*streams)
+            return min(1.4, size*8/share)
+
+
+relay_budget = RelayBudget()
+
+
 class UploadWindow:
     """Bound frames across the whole SSH tunnel, including its internal buffers."""
-    def __init__(self, depth=3):
+    def __init__(self, depth=3, camera=None):
+        self.camera = camera
+        self.debt = 0
         self.depth = depth
         self.pending = deque()
         self.interval = .08
@@ -174,10 +225,17 @@ class UploadWindow:
                 return False
             self.acknowledged(time.monotonic())
 
-    def sent(self):
+    def sent(self, size=0):
         now = time.monotonic()
         self.pending.append(now)
         self.next_send = now+self.interval
+        if self.camera:
+            duration = relay_budget.pace(self, self.camera, size, self.rtt, now)
+            self.debt = max(now, self.debt)+duration
+            self.next_send = max(self.next_send, self.debt-.04)
+
+    def close(self):
+        relay_budget.remove(self)
 
 
 wifi_gate = threading.Lock()
@@ -279,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
         if not slots.acquire(False):
             return self.reply({},503)
         encoder = prev = None
-        window = UploadWindow(4) if self.headers.get('X-Relay-Window')=='ack-v1' else None
+        window = UploadWindow(3, self.path.split("/")[-1]) if self.headers.get('X-Relay-Window')=='ack-v1' else None
         self.close_connection = True
         try:
             rev = cam.rev
@@ -314,13 +372,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header('X-Accel-Buffering','no')
                     self.end_headers()
                 if window:
-                    window.sent()
+                    window.sent(len(data)+16)
+                    window.next_send = max(window.next_send, due)
                 self.wfile.write(struct.pack('>IQI',len(data)+4,stamp,encoder.seq)+data)
         except OSError:
             pass
         except Exception as exc:
             print('HD encoder unavailable:',type(exc).__name__,str(exc)[:120],flush=True)
         finally:
+            if window:
+                window.close()
             try:
                 if encoder is not None:
                     encoder.close()
@@ -329,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream(self,cam,marked,supplied):
         self.connection.settimeout(5)
-        window = UploadWindow() if self.headers.get('X-Relay-Window') == 'ack-v1' else None
+        window = UploadWindow(3, self.path.split("/")[-1]) if self.headers.get('X-Relay-Window') == 'ack-v1' else None
         timed = window or self.headers.get('X-Frame-Time') == 'ms'
         self.send_response(200)
         if window:
@@ -357,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.identify(supplied):
                         return
                 if window:
-                    window.sent()
+                    window.sent(len(data)+12)
                 stamp = struct.pack('>Q',int(time.time()*1000)) if timed else b''
                 self.wfile.write(struct.pack('>I',len(data))+stamp+data)
                 prev = data
@@ -366,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
         finally:
+            if window:
+                window.close()
             cam.subscribe(marked, -1)
 
     def identify(self, supplied):
@@ -504,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not identity:
                     return self.reply({'message':'访问码已失效'},403)
                 access = team.control(action,identity,client,opts.get('ticket'))
+                if action == 'status' and 'relayFocus' in opts:
+                    relay_budget.select(client, opts['relayFocus'], access['mine'], time.monotonic())
                 access['canFinalize'] = identity == '1' and supplied.startswith(b'session.')
                 if action in ('probe','vision') and wifi_gate.locked() and (action=='vision' or opts.get('op')=='start'):
                     raise ValueError('配网操作进行中，请稍后重试')

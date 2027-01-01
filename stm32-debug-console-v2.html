@@ -2327,6 +2327,8 @@ function disconnect(){clockSamples=[];pausedViews.clear();signOut();wasHolding=f
 async function request(action,id,mode='raw'){
  const opts={mode,policy:policies[id]||'continuous',profile:cameraQuality(id),
   code:get('#nano-code').value,color:get('#nano-color').value,batch:get('#nano-batch').value,index:get('#nano-index').value};
+ if(action==='status'&&location.origin==='https://8.217.153.127')
+  opts.relayFocus=document.hidden||!panelVisible?'':selected;
  if(action==='vision')Object.assign(opts,{target:mode,stationary:true});
  if(action==='approve'||action==='reject')opts.ticket=state.access.ticket;
  const sent=performance.now();
