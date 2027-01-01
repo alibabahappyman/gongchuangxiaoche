@@ -17,7 +17,8 @@ import camera_fanout as relay
 class Fake:
     instances = 0
 
-    def __init__(self, image):
+    def __init__(self, image, max_width):
+        Fake.width = max_width
         Fake.instances += 1
         self.seq = 0
 
@@ -31,12 +32,18 @@ class Fake:
 
 class Preview(unittest.TestCase):
     def test_shared_stream(self):
+        for profile, width in [('fast',320), ('normal',640), ('hd',1280)]:
+            with self.subTest(profile=profile):
+                self.check_stream(profile, width)
+                self.doCleanups()
+
+    def check_stream(self, profile, width):
         class Quiet(nano.Handler):
             def log_message(self, *args):
                 pass
 
         cam = SimpleNamespace(active=True, cv=threading.Condition(), latest=object(), rev=1,
-                              profile='hd', jpeg={0:b'jpeg'}, subscribe=lambda *args: None)
+                              profile=profile, jpeg={0:b'jpeg'}, subscribe=lambda *args: None)
         stop = threading.Event()
 
         def feed():
@@ -80,6 +87,7 @@ class Preview(unittest.TestCase):
                         self.assertGreater(n,last)
                         last=n
                 self.assertEqual(Fake.instances,1)
+                self.assertEqual(Fake.width,width)
             finally:
                 stop.set()
                 with cam.cv:

@@ -1520,11 +1520,12 @@ async function stream(el,id,kind,controller){
   if(!locked){
    headers['X-Frame-Time']='ms';
    if(get('#light-feed').checked)headers['X-Preview-Fps']='5';
-   if(state.cameras[id].profile==='hd'&&!get('#light-feed').checked&&window.VideoDecoder&&window.EncodedVideoChunk){
-    el.codec='连接高清中';el.decoderFailed=false;
+   if((location.origin==='https://8.217.153.127'||state.cameras[id].profile==='hd')&&
+      !get('#light-feed').checked&&window.VideoDecoder&&window.EncodedVideoChunk){
+    el.codec='连接 H.264 中';el.decoderFailed=false;el.packetAt=0;
     try{await playHD(el,id,kind,signal,headers,text,watchdog)}catch(e){
      if(signal.aborted)return;
-     if(!el.decoderFailed&&e.name!=='NotSupportedError'&&e.message!=='高清编码未启用')throw e;
+     if(el.packetAt&&!el.decoderFailed&&e.name!=='NotSupportedError'&&e.message!=='高清编码未启用')throw e;
     }
     if(signal.aborted)return;
     watchdog();

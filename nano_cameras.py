@@ -348,12 +348,12 @@ class Handler(BaseHTTPRequestHandler):
                     cam.cv.wait_for(lambda: not cam.active or cam.rev!=rev or
                                     (cam.marked if marked else cam.latest) is not prev, timeout=3)
                     image = cam.marked if marked else cam.latest
-                    if not cam.active or cam.rev!=rev or cam.profile!='hd' or image is None or image is prev:
+                    if not cam.active or cam.rev!=rev or image is None or image is prev:
                         return
                     prev = image
                 due = time.monotonic()+1/12
                 if encoder is None:
-                    encoder = Encoder(image)
+                    encoder = Encoder(image, PROFILES[cam.profile][0])
                 stamp = int(time.time()*1000)
                 data = encoder.encode(image)
                 with lock:
@@ -514,7 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if action in ('stream','overlay'):
-            if self.headers.get('X-Preview-Codec')=='avc1-annexb' and cam.profile=='hd':
+            if (self.headers.get('X-Preview-Codec')=='avc1-annexb' and
+                    (cam.profile=='hd' or self.headers.get('X-Relay-Window')=='ack-v1')):
                 return self.hd_stream(cam,int(action=='overlay'),supplied)
             return self.stream(cam,int(action=='overlay'),supplied)
         try:
