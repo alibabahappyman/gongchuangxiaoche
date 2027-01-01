@@ -298,15 +298,26 @@ body.team,body.team.compact{--rail:0px}
 #match-watch[hidden],#match-watch [hidden]{display:none!important}
 #match-watch .match-grid{display:grid;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px}
 #match-watch .featured{grid-column:1/-1;background:#091728}
-#match-watch canvas{width:100%;height:auto;max-height:54vh;object-fit:contain;background:#050b13;display:block}
-#match-watch .bar{flex-wrap:wrap;gap:8px}
+#match-watch canvas{width:100%;height:auto;max-height:var(--match-height,min(46vh,480px));object-fit:contain;background:#050b13;display:block}
+#nano-view #match-watch .bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 12px}
+#nano-view #match-watch .bar small{flex:1 1 auto}
+#match-watch .featured{min-width:0;align-self:start}
+#match-watch .body{padding:6px 12px;font-size:13px}
+#match-watch .featured .btn{padding:5px 10px}
+@media(min-width:760px){
+ #match-watch .match-grid{grid-template-columns:minmax(0,1fr) clamp(170px,23%,290px);grid-template-rows:auto auto auto;align-content:start}
+ #match-watch .featured{grid-column:1;grid-row:1/4}
+ #match-watch .source{grid-column:2;padding:6px 10px}
+ #match-watch .source small{display:inline;margin-left:8px}
+ #match-watch .source canvas{max-height:calc(var(--match-height,min(46vh,480px)) * .45)}
+}
 #match-watch .idle{padding:18px;text-align:center;color:#adc3d8}
 #match-watch .featured strong,#match-watch .live small{color:#69e6bb}
 #match-watch .source{min-width:0;padding:10px;align-self:start}
 #match-watch .source small{display:block;color:#a0b6cb;margin:4px 0}
 #match-watch .source.live{border-color:#359b94}
 #match-watch .source.live small{color:#69e6bb}
-#match-watch .source canvas{max-height:20vh}
+@media(max-width:759px){#match-watch .source canvas{max-height:calc(var(--match-height,min(46vh,480px)) * .3)}}
 #match-watch .featured:fullscreen{display:flex;flex-direction:column;background:#050b13}
 #match-watch .featured:fullscreen canvas{flex:1;min-height:0;height:0;max-height:none}
 @media(max-width:700px){#match-watch .source{padding:6px;font-size:12px}#match-watch .match-grid{gap:4px}}
@@ -1659,7 +1670,7 @@ async function stream(el,id,kind,controller){
  }
 }
 
-let panelVisible=true;
+let panelVisible=true,matchPaused=false;
 const matchWatch=(()=>{
  const box=document.createElement('section');
  box.id='match-watch';box.hidden=true;
@@ -1756,12 +1767,12 @@ const matchWatch=(()=>{
   }
  }
  return function sync(){
-  const match=!!key&&state?.vision==='match';
+  const match=!!key&&(state?.vision==='match'||(!state&&retryAt&&root.classList.contains('match-view')));
   root.classList.toggle('match-view',match);box.hidden=!match;
   if(!match&&document.fullscreenElement&&box.contains(document.fullscreenElement))document.exitFullscreen().catch(()=>{});
-  if(!match||retryAt||!panelVisible||document.hidden||!root.classList.contains('on')){
+  if(!match||retryAt||matchPaused||!panelVisible||document.hidden||!root.classList.contains('on')){
    controller?.abort();controller=null;nextTry=0;
-   if(last||match)clear(retryAt?'网络中断':'预览已暂停');
+   if(last||match)clear(retryAt?'网络中断，正在重连':matchPaused?'网络延迟较高，优先确认控制权…':'预览已暂停');
   }else if(!controller&&Date.now()>=nextTry){
    clear('正在连接比赛预览');controller=new AbortController();connect(controller);
   }else if(last&&Date.now()-last>3000){controller?.abort();clear('暂无新帧，等待恢复')}
@@ -1804,7 +1815,7 @@ function drawReady(d){
  get('#ready-events').textContent=d.events.join('\n')||'未找到与当前比赛进程匹配的记录';
 }
 async function checkReady(force=false){
- if(!key||!state?.managed||readyBusy||(!force&&Date.now()-readyLast<4000))return;
+ if(!key||!state?.managed||readyBusy||(!force&&Date.now()-readyLast<(readyBox.open?4000:12000)))return;
  const seq=++readySeq;readyBusy=true;readyLast=Date.now();
  get('#ready-retry').disabled=true;
  if(force){clearReady();readyMessage('正在检查设备、标定文件和比赛进程…')}
@@ -1830,7 +1841,7 @@ function syncReady(){
   readyMessage(mode==='debug'?'切换前可先检查相机、串口和标定文件':mode?'正在核对比赛状态…':'连接中断，状态未确认');
  }
  if(!key){if(readyBox.open)readyBox.close();readyFailure='';return}
- if(!pending&&!readySwitch&&!document.hidden&&(mode==='match'||readyBox.open))checkReady();
+ if(!pending&&!readySwitch&&!document.hidden&&!matchPaused&&(mode==='match'||readyBox.open))checkReady();
 }
 get('#ready-close').onclick=get('#ready-done').onclick=()=>readyBox.close();
 get('#ready-retry').onclick=()=>{readyFailure='';checkReady(true)};
@@ -1902,7 +1913,7 @@ function update(){
  const rights=state?.access,holding=!!rights?.mine,mine=holding&&(!state.managed||state.vision==='debug'),lease=get('#lease');
  get('#team-bar').hidden=!state;
  if(rights){
-  if(wasHolding&&!holding&&!pending)error.textContent=rights.occupied?'控制权已转交给 '+rights.holder:'控制权已释放，请重新申请';
+  if(wasHolding&&!holding&&!pending)error.textContent=rights.occupied?'控制权已转交给 '+rights.holder:'控制权已释放（失联满 20 秒会自动释放），请重新申请';
   wasHolding=holding;
  }
  lease.title='在线可持续控制，关页或退出时释放，失联满 20 秒自动释放';
@@ -2431,7 +2442,7 @@ for(const target of ['debug','match'])get('#switch-'+target).onclick=()=>{
  const note=(state.bootMode?'切换成功后将记住下次上电模式。':'')+(target==='match'?(state.bootMode?'将关闭调试相机、连接电控串口，保留联网只读预览。':'比赛程序将连接电控串口。'):'将停止比赛视觉程序。');
  if(confirm(note+'请确认小车已静止且没有任务运行，继续切换？')){if(target==='match')switchWithChecks();else change('vision','front',target)}
 };
-function disconnect(){loginAttempt?.abort();clockSamples=[];pausedViews.clear();signOut();wasHolding=false;version++;state=null;key='';retryAt=0;pending=false;error.textContent='';update()}
+function disconnect(){matchPaused=false;loginAttempt?.abort();clockSamples=[];pausedViews.clear();signOut();wasHolding=false;version++;state=null;key='';retryAt=0;pending=false;error.textContent='';update()}
 async function request(action,id,mode='raw'){
  const opts={mode,policy:policies[id]||'continuous',profile:cameraQuality(id),
   code:get('#nano-code').value,color:get('#nano-color').value,batch:get('#nano-batch').value,index:get('#nano-index').value};
@@ -2440,7 +2451,7 @@ async function request(action,id,mode='raw'){
  if(action==='vision')Object.assign(opts,{target:mode,stationary:true});
  if(action==='approve'||action==='reject')opts.ticket=state.access.ticket;
  const sent=performance.now();
- const r=await fetch('/camera/'+action+'/'+id,{method:'POST',headers:{'X-Camera-Key':key,'X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify(opts),signal:AbortSignal.timeout(action==='vision'?25000:7500)});
+ const r=await fetch('/camera/'+action+'/'+id,{method:'POST',headers:{'X-Camera-Key':key,'X-Client-ID':client,'Content-Type':'application/json'},body:JSON.stringify(opts),signal:AbortSignal.timeout(action==='vision'?25000:action==='status'&&wasHolding?4500:7500)});
  if(r.status>=500)throw Object.assign(Error('视觉服务暂时不可用，请检查 Nano 和隧道'),{status:r.status});
  if(r.status===403||r.status===401)throw Error(accountMode()?'登录已失效，请重新登录':'访问码错误');
  if(r.status===404)throw Error('请使用视觉服务提供的网址');
@@ -2635,14 +2646,20 @@ root.querySelectorAll('[data-cols]').forEach(b=>b.onclick=()=>{cols=+b.dataset.c
 let lastStatusPoll=0,wasHolding=false;
 async function pollCameraStatus(){
  if(!key||Date.now()<retryAt||pending||polling)return;
- if(document.hidden&&(!wasHolding||Date.now()-lastStatusPoll<10000))return;
+ if(document.hidden&&(!wasHolding||Date.now()-lastStatusPoll<4000))return;
  if(!panelVisible&&Date.now()-lastStatusPoll<3000)return;
  lastStatusPoll=Date.now();
  const v=version;polling=true;
- try{const data=await request('status','front');if(v===version){if(retryAt)error.textContent='';retryAt=0;state=data;update()}}
+ // Release the competing video stream if the operator's status request stalls.
+ const slow=wasHolding&&state?.vision==='match'?setTimeout(()=>{
+  if(v===version&&wasHolding&&state?.vision==='match'){
+   matchPaused=true;matchWatch();
+  }
+ },2800):null;
+ try{const data=await request('status','front');if(v===version){matchPaused=false;if(retryAt)error.textContent='';retryAt=0;state=data;update()}}
  catch(e){if(v===version){if(e.message==='访问码错误'||e.message==='登录已失效，请重新登录'){disconnect();error.textContent=e.message}
- else{retryAt=Date.now()+(wasHolding?1000:3000);state=null;error.textContent=wasHolding?'连接中断，正在重连并确认控制权…':'连接中断，正在自动重连…';update()}}}
- finally{polling=false}
+ else{retryAt=Date.now()+(wasHolding?450:3000);state=null;error.textContent=wasHolding?'连接中断，正在重连并确认控制权…':'连接中断，正在自动重连…';update()}}}
+ finally{clearTimeout(slow);if(v!==version)matchPaused=false;polling=false}
 }
 setInterval(pollCameraStatus,600);
 function chooseCamera({id,code}){
@@ -2654,7 +2671,11 @@ window.addEventListener('cameraSelection',e=>chooseCamera(e.detail));
 window.addEventListener('message',e=>{
  if(parent!==window&&e.source===parent&&['taskTarget','selectCamera','panelVisibility','readyBounds'].includes(e.data?.type)&&(e.origin===consoleOrigin||e.origin==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))){
   if(e.data.type==='readyBounds'){
-   const {mid,height}=e.data;
+   const {mid,height,available}=e.data;
+   if(Number.isFinite(available)&&available>0){
+    const limit=Math.max(130,Math.min(480,Math.floor(available*(innerWidth<760 ? .40 : .61)),available-165));
+    root.style.setProperty('--match-height',limit+'px');
+   }
    if(Number.isFinite(mid)&&Number.isFinite(height)&&mid>=0&&height>0){
     for(const box of [readyBox,handoffBox,handoffNote]){
      box.style.setProperty('--ready-mid',mid+'px');
@@ -3064,7 +3085,8 @@ function sendReadyBounds(){
  const top=Math.max(0,r.top,dock?.getBoundingClientRect().bottom||0);
  const bottom=Math.min(innerHeight,r.bottom,tray?.getBoundingClientRect().top||innerHeight);
  if(bottom<=top)return;
- frame.contentWindow.postMessage({type:'readyBounds',mid:(top+bottom)/2-r.top,height:Math.max(140,bottom-top-16)},new URL(frame.src).origin);
+ const available=(tray?.getBoundingClientRect().top||innerHeight)-(dock?.getBoundingClientRect().bottom||0);
+ frame.contentWindow.postMessage({type:'readyBounds',available,mid:(top+bottom)/2-r.top,height:Math.max(140,bottom-top-16)},new URL(frame.src).origin);
 }
 let readyTick=0;
 function scheduleReadyBounds(){
