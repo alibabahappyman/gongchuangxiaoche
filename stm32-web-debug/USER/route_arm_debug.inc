@@ -15,7 +15,9 @@ static uint32_t web_route_phase_ms, web_route_retry_ms;
 static uint8_t web_route_vision_command;
 static uint8_t web_match_pass, web_match_block;
 static float web_match_return_x;
+enum { CAMERA_READ, CAMERA_WAIT_MOVE, CAMERA_MOVE_READY };
 static uint8_t web_camera_command;
+static uint8_t web_camera_mode;
 static uint8_t web_probe; /* 1 waiting, 2 discard late frames until next explicit request */
 static uint32_t web_camera_started;
 
@@ -95,7 +97,9 @@ static uint8_t WebDebug_CameraCommand(char *line)
 {
     long angle_cmd, duration, command;
     char extra;
+    uint8_t move;
     if (strncmp(line,"DBG,CAMERA,",11U)!=0) return 0U;
+    move=strncmp(line,"DBG,CAMERA,MOVE,",16U)==0;
     if (strcmp(line,"DBG,CAMERA,CANCEL")==0) {
         if (web_probe==1U) {
             web_camera_command=0U;
@@ -115,12 +119,13 @@ static uint8_t WebDebug_CameraCommand(char *line)
             UART5_SendString("OK,CAMERA,SENT\r\n");
             return 1U;
         }
+        web_camera_mode=CAMERA_READ;
         web_probe=1U;
         web_camera_command=(uint8_t)line[17];
         web_camera_started=MotionClock_Millis();
         WebDebug_RouteSend(web_camera_command);
     } else if (sscanf(line,"DBG,CAMERA,PAN,%ld,%ld%c",&angle_cmd,&duration,&extra)==2 &&
-               angle_cmd>=-20 && angle_cmd<=351 && duration>=200 && duration<=3000) {
+               angle_cmd>=YUANTAI_MIN_DEG && angle_cmd<=YUANTAI_MAX_DEG && duration>=200 && duration<=3000) {
         set_yuantai_Angle((float)angle_cmd,(float)duration);
         if (!WebDebug_RouteDelay((uint32_t)duration+20U)) {
             Yuantai_Hold();
@@ -128,14 +133,53 @@ static uint8_t WebDebug_CameraCommand(char *line)
         }
         else UART5_SendString("OK,CAMERA,PAN\r\n");
         WebDebug_State();
-    } else if (sscanf(line,"DBG,CAMERA,READ,%ld%c",&command,&extra)==1 &&
-               (command==0x78 || command==0x37 || command==0x67 ||
+    } else if ((move || strncmp(line,"DBG,CAMERA,READ,",16U)==0) &&
+               sscanf(line+16U,"%ld%c",&command,&extra)==1 &&
+               (command==0x78 || command==0x37 || (!move && command==0x67) ||
                 (command>=0x32 && command<=0x34) || (command>=0x61 && command<=0x63))) {
         web_camera_command=(uint8_t)command;
+        web_camera_mode=move ? CAMERA_WAIT_MOVE : CAMERA_READ;
         web_camera_started=MotionClock_Millis();
         WebDebug_RouteSend(web_camera_command);
     } else UART5_SendString("ERR,CAMERA,PARAM\r\n");
     return 1U;
+}
+
+static uint8_t WebDebug_CameraMoveAxis(uint8_t axis_y, float distance)
+{
+    ChassisMotionResult result;
+    uint8_t ok=Chassis_MoveAlignmentAxis(axis_y,distance,WebDebug_Abort);
+    Chassis_GetLastMotionResult(&result);
+    (void)snprintf(web_reply,sizeof(web_reply),"CAMERA_TRAVEL,%c,%ld,%u\r\n",
+                   axis_y?'Y':'X',(long)((axis_y?result.body_y_mm:result.body_x_mm)*100.0f),
+                   (unsigned)result.encoder_valid);
+    UART5_SendString(web_reply);
+    return ok;
+}
+
+static void WebDebug_CameraMove(void)
+{
+    /* Same axis mapping as car_move_distance: camera X -> chassis Y. */
+    const float x=direct_y, y=direct_x;
+    uint8_t ok=1U;
+
+    if (web_stop_requested) return;
+    (void)snprintf(web_reply,sizeof(web_reply),"CAMERA_MOVE,%ld,%ld\r\n",
+                   (long)(x*100.0f),(long)(y*100.0f));
+    UART5_SendString(web_reply);
+    if (x < -300.0f || x > 300.0f || y < -300.0f || y > 300.0f) {
+        UART5_SendString("ERR,CAMERA,RANGE\r\n");
+    } else {
+        uint8_t needs_x=x < -CHASSIS_ALIGNMENT_TOLERANCE_MM || x > CHASSIS_ALIGNMENT_TOLERANCE_MM;
+        uint8_t needs_y=y < -CHASSIS_ALIGNMENT_TOLERANCE_MM || y > CHASSIS_ALIGNMENT_TOLERANCE_MM;
+        if (needs_y && !web_stop_requested) ok=WebDebug_CameraMoveAxis(1U,y);
+        if (ok && needs_x && !web_stop_requested) ok=WebDebug_CameraMoveAxis(0U,x);
+        if (web_stop_requested) UART5_SendString("ERR,CAMERA,STOPPED\r\n");
+        else if (!needs_x && !needs_y) UART5_SendString("OK,CAMERA,ALIGNED\r\n");
+        else UART5_SendString(ok ? "OK,CAMERA,MOVE\r\n" : "ERR,CAMERA,MOTION\r\n");
+    }
+    web_camera_command=0U;
+    WebDebug_State();
 }
 
 static void WebDebug_RouteRequest(WebRoutePhase phase, uint8_t command, const char *status)
@@ -190,13 +234,29 @@ static uint8_t WebDebug_RouteCommand(char *line)
         if (web_route_mode || web_segment_state==1U || web_camera_command || web_stop_requested) {
             UART5_SendString("ERR,ARM,BUSY\r\n"); return 1U;
         }
+        if (strncmp(line,"DBG,ARM,PLATFORM,",17U)==0) {
+            const char position=line[17];
+            if (position<'1' || position>'3' || line[18]!='\0') {
+                UART5_SendString("ERR,ARM,PLATFORM_RANGE\r\n");
+                return 1U;
+            }
+            set_wukuaipingtai_weizhi(position-'0');
+            if (!WebDebug_RouteDelay(320U)) {
+                Wukuaipingtai_Hold();
+                UART5_SendString("ERR,ARM,PLATFORM_STOPPED\r\n");
+            } else {
+                (void)snprintf(web_reply,sizeof(web_reply),"OK,ARM,DONE,PLATFORM,%c\r\n",position);
+                UART5_SendString(web_reply);
+            }
+            return 1U;
+        }
         if (sscanf(line,"DBG,ARM,MOVEALL,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld%c",
                    &b,&a,&mode,&number,&reference,&web_arm_speed,&web_arm_accel,&web_arm_yaw,&extra)==8) {
             /* Validate before casting to the 8-bit motor acceleration fields. */
             if (b < -122 || b > 65 || a < 100 || a > 2000 || mode < 1 || mode > 255 ||
                 number < 0 || number > 130 || reference < 100 || reference > 2000 ||
                 web_arm_speed < 1 || web_arm_speed > 255 ||
-                web_arm_accel < -20 || web_arm_accel > 351 || web_arm_yaw < 200 || web_arm_yaw > 3000) {
+                web_arm_accel < YUANTAI_MIN_DEG || web_arm_accel > YUANTAI_MAX_DEG || web_arm_yaw < 200 || web_arm_yaw > 3000) {
                 UART5_SendString("ERR,ARM,RANGE\r\n"); return 1U;
             }
             UART5_SendString("OK,ARM,BEGIN,MOVEALL\r\n");
@@ -293,10 +353,33 @@ static uint8_t WebDebug_RouteVision(const uint8_t *packet)
         return 1U;
     }
     if (web_camera_command) {
-        if (!web_stop_requested && WebDebug_CameraPacket(packet)) {
-            WebDebug_CameraReport(web_camera_command,packet);
+        const uint8_t command=web_camera_command;
+        if (web_stop_requested || web_camera_mode==CAMERA_MOVE_READY ||
+            (uint32_t)(MotionClock_Millis()-web_camera_started)>=RX_TIMEOUT_MS)
+            return 1U;
+        if (web_camera_mode==CAMERA_READ) {
+            if (WebDebug_CameraPacket(packet)) {
+                WebDebug_CameraReport(command,packet);
+                web_camera_command=0U;
+                UART5_SendString("OK,CAMERA,READ\r\n");
+            }
+        } else if (memcmp(packet,wrongnumber,9U)==0) {
             web_camera_command=0U;
-            UART5_SendString("OK,CAMERA,READ\r\n");
+            UART5_SendString("ERR,CAMERA,NO_TARGET\r\n");
+        } else if (WebDebug_CameraPacket(packet) && memcmp(packet,woshou,9U)!=0 &&
+                   memcmp(packet,wrongnumber,8U)!=0 &&
+                   (command==0x78U ? packet[8]=='0' : packet[8]>='1' && packet[8]<='6')) {
+            /* Never convert coordinates outside the calibrated 640 x 480 frame to motion. */
+            if (memcmp(packet,"0640",4U)>=0 || memcmp(packet+4,"0480",4U)>=0 ||
+                (command==0x37U && packet[8]!='2')) {
+                web_camera_command=0U;
+                UART5_SendString("ERR,CAMERA,INVALID_TARGET\r\n");
+                return 1U;
+            }
+            WebDebug_CameraReport(command,packet);
+            if (command==0x37U) DecodeNumberPosition(packet,0x01U);
+            else DecodeMaterialPosition(packet,command==0x78U ? 0x01U : 0x02U);
+            web_camera_mode=CAMERA_MOVE_READY;
         }
         return 1U;
     }
@@ -436,9 +519,9 @@ static void WebDebug_MatchStation(void)
     if (web_route_index==2U) {
         set_wukuaipingtai_weizhi(0x01);
         set_zhuashou_kai();
-        move_all2(-76.0f,250U,0.0f,104.0f);
+        move_all2(-76.0f,250U,0.0f,113.0f);
     } else if (web_route_index==3U || web_route_index==5U) {
-        move_all2(-118.0f,250U,0.0f,257.0f);
+        move_all2(-118.0f,250U,0.0f,266.0f);
     }
     if (!web_stop_requested) WebDebug_FinishRoutePath();
 }
@@ -449,7 +532,10 @@ static void WebDebug_RoutePoll(void)
     uint8_t zone, way;
 
     if (!web_route_mode) {
-        if (web_camera_command && (uint32_t)(MotionClock_Millis()-web_camera_started)>=RX_TIMEOUT_MS) {
+        if (!web_camera_command) return;
+        if (web_camera_mode==CAMERA_MOVE_READY) {
+            WebDebug_CameraMove();
+        } else if ((uint32_t)(MotionClock_Millis()-web_camera_started)>=RX_TIMEOUT_MS) {
             web_camera_command=0U;
             if (web_probe) web_probe=2U;
             UART5_SendString("ERR,CAMERA,TIMEOUT\r\n");
@@ -494,7 +580,7 @@ static void WebDebug_RoutePoll(void)
         UART5_SendString(web_reply);
         route_planning_init();
         WebDebug_RouteStatus("CAMERA_ALIGN");
-        move_all(0.0f,1000U,220U,0.0f,2000U,220U,zone==1U ? 85.0f : -17.0f,13.0f);
+        move_all(0.0f,1000U,220U,0.0f,2000U,220U,zone==1U ? 94.0f : -8.0f,13.0f);
         if (!web_stop_requested)
             WebDebug_RouteRequest(ROUTE_WAIT_OBSTACLES,zone==1U ? 0x6BU : 0x6CU,"WAIT_OBSTACLE");
         return;
@@ -506,9 +592,9 @@ static void WebDebug_RoutePoll(void)
         }
         if (web_route_index==1U) {
             set_zhuashou_kai();
-            move_all2(-118.0f,250U,0.0f,257.0f);
+            move_all2(-118.0f,250U,0.0f,266.0f);
         } else if (web_route_index==7U) {
-            move_all2(0.0f,250U,0.0f,web_route_mode==ROUTE_MATCH ? 40.0f : 40.5f);
+            move_all2(0.0f,250U,0.0f,web_route_mode==ROUTE_MATCH ? 49.0f : 49.5f);
         }
         if (web_stop_requested) return;
         WebDebug_RouteStatus("BEGIN");
@@ -533,12 +619,12 @@ static void WebDebug_RoutePoll(void)
             web_match_pass=1U;
             if (web_route_index==2U || web_route_index==3U || web_route_index==5U) {
                 WebDebug_RouteStatus("CAMERA_ALIGN");
-                move_all(-76.0f,1000U,220U,14.0f,2000U,240U,104.0f,13.0f);
+                move_all(-76.0f,1000U,220U,14.0f,2000U,240U,113.0f,13.0f);
                 if (web_stop_requested) return;
                 set_zhuashou_he();
-                move_all(-76.0f,1000U,220U,0.0f,2000U,240U,104.0f,13.0f);
+                move_all(-76.0f,1000U,220U,0.0f,2000U,240U,113.0f,13.0f);
                 if (web_stop_requested) return;
-                move_all(-118.0f,1000U,220U,0.0f,2000U,240U,257.0f,13.0f);
+                move_all(-118.0f,1000U,220U,0.0f,2000U,240U,266.0f,13.0f);
                 if (web_stop_requested) return;
             }
             if (web_route_index!=6U) TIM_SetCompare1(TIM3,300);
@@ -595,7 +681,7 @@ static void WebDebug_RoutePoll(void)
         car_move_distance(-web_match_return_x,0,100,80);
         if (web_stop_requested) return;
         if (web_route_index==4U) set_wukuaipingtai_weizhi(0x01);
-        move_all2(-76.0f,250U,0.0f,104.0f);
+        move_all2(-76.0f,250U,0.0f,113.0f);
         if (!web_stop_requested) WebDebug_FinishRoutePath();
         return;
     }

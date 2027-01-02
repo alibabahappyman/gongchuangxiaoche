@@ -482,28 +482,42 @@ uint8_t Chassis_BackTurnForward(float back_distance_mm, float turn_delta_deg,
 
 /* Encoder-verified translation for the web segment runner. A missing encoder or
  * a target not reached by the deadline is an error, never an assumed success. */
-uint8_t Chassis_MoveAxisEncoderCancelable(uint8_t axis_y, float distance_mm,
-                                          const ChassisMotionConfig *config,
-                                          ChassisAbortCheck abort_check)
+static uint8_t move_axis_with_encoders(uint8_t axis_y, float distance_mm,
+                                       const ChassisMotionConfig *config,
+                                       ChassisAbortCheck abort_check,
+                                       float tolerance_mm, uint8_t max_missed_reads)
 {
     const ChassisMotionConfig *motion = motion_or_default(config);
-    ChassisWheelSnapshot before, after;
+    ChassisWheelSnapshot before, after, sample;
     uint32_t started, deadline;
     float measured = 0.0f;
-    uint8_t success = 0U;
+    uint8_t success = 0U, missed_reads = 0U;
     if (distance_mm == 0.0f) return 0U;
-    before = read_wheel_snapshot();
-    if (!before.valid) { clear_motion_result(); Chassis_Stop(); return 0U; }
+    clear_motion_result();
+    do {
+        if (abort_check && abort_check()) { Chassis_Stop(); return 0U; }
+        before = read_wheel_snapshot();
+    } while (!before.valid && ++missed_reads < max_missed_reads);
+    if (!before.valid) { Chassis_Stop(); return 0U; }
+    if (abort_check && abort_check()) { Chassis_Stop(); return 0U; }
     apply_motion_config(motion);
     if (axis_y) car_move_distance_y(distance_mm);
     else car_move_distance_x(distance_mm);
     started = MotionClock_Millis();
     deadline = move_duration_ms(distance_mm, motion, axis_y) + 2500U;
     after = before;
+    after.valid = 0U;
+    missed_reads = 0U;
     while ((uint32_t)(MotionClock_Millis() - started) < deadline) {
         if (abort_check && abort_check()) break;
-        after = read_wheel_snapshot();
-        if (!after.valid) break;
+        sample = read_wheel_snapshot();
+        if (!sample.valid) {
+            if (++missed_reads >= max_missed_reads) break;
+            delay_ms1(20U);
+            continue;
+        }
+        after = sample;
+        missed_reads = 0U;
         if (axis_y)
             measured = ((after.wheel_pulses[0]-before.wheel_pulses[0]) +
                         (after.wheel_pulses[1]-before.wheel_pulses[1]) +
@@ -516,16 +530,33 @@ uint8_t Chassis_MoveAxisEncoderCancelable(uint8_t axis_y, float distance_mm,
                         (after.wheel_pulses[2]-before.wheel_pulses[2]) +
                         (after.wheel_pulses[3]-before.wheel_pulses[3])) /
                        (4.0f * CHASSIS_X_PULSES_PER_MM);
-        if ((distance_mm > 0.0f && measured >= distance_mm - 3.0f) ||
-            (distance_mm < 0.0f && measured <= distance_mm + 3.0f)) {
+        if ((distance_mm > 0.0f && measured >= distance_mm - tolerance_mm) ||
+            (distance_mm < 0.0f && measured <= distance_mm + tolerance_mm)) {
             success = 1U;
             break;
         }
         delay_ms1(20U);
     }
     Chassis_Stop();
-    if (!after.valid) { clear_motion_result(); return 0U; }
+    if (!after.valid || (max_missed_reads==1U && missed_reads!=0U)) {
+        clear_motion_result();
+        return 0U;
+    }
     finish_translation_result(distance_mm, axis_y, &before, &after,
                               0U, 0.0f, success);
     return success;
+}
+
+uint8_t Chassis_MoveAxisEncoderCancelable(uint8_t axis_y, float distance_mm,
+                                          const ChassisMotionConfig *config,
+                                          ChassisAbortCheck abort_check)
+{
+    return move_axis_with_encoders(axis_y, distance_mm, config, abort_check, 3.0f, 1U);
+}
+
+uint8_t Chassis_MoveAlignmentAxis(uint8_t axis_y, float distance_mm,
+                                  ChassisAbortCheck abort_check)
+{
+    return move_axis_with_encoders(axis_y, distance_mm, &CHASSIS_MOTION_DEFAULT,
+                                   abort_check, CHASSIS_ALIGNMENT_TOLERANCE_MM, 3U);
 }

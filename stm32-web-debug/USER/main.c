@@ -241,7 +241,7 @@ static void WebDebug_Command(char *line)
     if (WebDebug_CameraCommand(line)) return;
     if (strcmp(line, "DBG,HELLO") == 0) {
         web_pan_sent=0U;
-        UART5_SendString("OK,HELLO,WEB_DEBUG_V1,UART5,9600,TASK_SET,PROBE,FREEVISION\r\n");
+        UART5_SendString("OK,HELLO,WEB_DEBUG_V1,UART5,9600,TASK_SET,PROBE,FREEVISION,CAMERA_MOVE,PLATFORM,PAN_ABS19,GRIP10\r\n");
         WebDebug_State();
         WebDebug_SegmentStatus();
         return;
@@ -333,7 +333,7 @@ static void WebDebug_Command(char *line)
     value = strtol(end, &end, 10);
     if (*end != '\0') { UART5_SendString("ERR,VALUE\r\n"); return; }
     if (strncmp(line, "DBG,GRIP,ANGLE,", 15) == 0) {
-        if (value < 18 || value > 70) { UART5_SendString("ERR,RANGE\r\n"); return; }
+        if (value < 10 || value > 70) { UART5_SendString("ERR,RANGE\r\n"); return; }
         set_zhuashou_Angle((float)value, 350.0f);
         (void)snprintf(web_reply,sizeof(web_reply),"OK,GRIP,ANGLE,%ld\r\n",value);
         UART5_SendString(web_reply);
@@ -441,7 +441,7 @@ while(1)
 //		move_all (-76,1000,220  ,0,1000,240  ,104,13);
 //	set_wukuaipingtai_weizhi(0x01);
 //	set_zhuashou_he();
-//	move_all(-118,1000,220   ,0,2000,240   ,257,13);
+//	move_all(-118,1000,220   ,0,2000,240   ,266,13);
 //	set_(0x01);
 // sendmessage(0x72); 
 //	while(woshouceshi()==0)  
@@ -453,12 +453,12 @@ while(1)
 //		route_planning_init();   // 初始化 25 格地图 + 固定障碍 {6,8,16,18}
 //   if(qitingflag ==1 )
 //	 {
-//		  move_all(0,1000,220   ,0,2000,220,85,13);  //启停区2把85改为-17就可以
+//		  move_all(0,1000,220   ,0,2000,220,94,13);  //启停区2把94改为-8就可以
 //		 sendmessage(0x6B); 
 //		 if (obstacleplace(0x6B) == 0) continue;
 //	 }
 //  else if(qitingflag ==2){
-//	 move_all(0,1000,220   ,0,2000,220,-17,13);  //启停区2把85改为-17就可以
+//	 move_all(0,1000,220   ,0,2000,220,-8,13);  //启停区2把94改为-8就可以
 //	  sendmessage(0x6C); 
 //		if (obstacleplace(0x6C) == 0) continue;
 //	}
@@ -490,7 +490,7 @@ while(1)
 //     HMISends(tjcstr);
 //   HMISendb (0xff);  //显示屏上面显示
 //  	set_zhuashou_kai();  //抓夹在这里就张开了
-//   move_all2(-118,250,0,257);  //边走边把抓夹调整到相对的位置
+//   move_all2(-118,250,0,266);  //边走边把抓夹调整到相对的位置
 
 //			 chassis_path(1,select_way[1]);
 //			   wait_start = MotionClock_Millis();
@@ -556,14 +556,14 @@ while(1)
 //    {
 //    } 
 //		
-//	move_all2(0,250,0,40.5);  //边走边把抓夹调整到相对的位置	
+//	move_all2(0,250,0,49.5);  //边走边把抓夹调整到相对的位置
 //	chassis_path(7,select_way[7]);
 //     wait_start = MotionClock_Millis();
 //		 while ((uint32_t)(MotionClock_Millis() - wait_start) < 1000U)
 //    {
 //			
 //    } 									
-//move_all(0,1000,220   ,0,2000,240   ,-17,13);
+//move_all(0,1000,220   ,0,2000,240   ,-8,13);
 
 
 ///////////////////////////////////////////////////////////////////////////jetson准备/////////////////////////////////////////////////////////////////////////
@@ -578,12 +578,12 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 		route_planning_init();   // 初始化 25 格地图 + 固定障碍 {6,8,16,18}
    if(qitingflag ==1 )
 	 {
-		  move_all(0,1000,220   ,0,2000,220,85,13);  //启停区2把85改为-17就可以
+		  move_all(0,1000,220   ,0,2000,220,94,13);  //启停区2把94改为-8就可以
 		 sendmessage(0x6B); 
 		 if (obstacleplace(0x6B) == 0) continue;
 	 }
   else if(qitingflag ==2){
-	 move_all(0,1000,220   ,0,2000,220,-17,13);  //启停区2把85改为-17就可以
+	 move_all(0,1000,220   ,0,2000,220,-8,13);  //启停区2把94改为-8就可以
 	  sendmessage(0x6C); 
 		if (obstacleplace(0x6C) == 0) continue;
 	}
@@ -615,7 +615,7 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //     HMISends(tjcstr);
 //   HMISendb (0xff);  //显示屏上面显示
 //	set_zhuashou_kai();  //抓夹在这里就张开了
-//move_all2(-118,250,0,257);  //边走边把抓夹调整到相对的位置
+//move_all2(-118,250,0,266);  //边走边把抓夹调整到相对的位置
 ///////////////////////////////////////////////////////////////////////////////取物料////////////////////////////////////////////////////////////////////////
 //chassis_path(1,select_way[1]);
 // TIM_SetCompare1(TIM3,300);
@@ -639,14 +639,14 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //	TIM_SetCompare1(TIM3,0);//关闭补光灯
 //set_wukuaipingtai_weizhi(0x01);//第1个物块放置的位置
 //car_move_distance(-xback,0,100,80);
-//move_all2(-76,250,0,104);
+//move_all2(-76,250,0,113);
 //////////////////////////////////////////////////////////////////////粗加工区域放物块////////////////////////////////////////////////////////////////////
 //chassis_path(2,select_way[2]);
 //p=task[3];
-//move_all(-76,1000,220   ,14,2000,240   ,104,13);
+//move_all(-76,1000,220   ,14,2000,240   ,113,13);
 //set_zhuashou_he();
-//move_all(-76,1000,220   ,0,2000,240   ,104,13);
-//move_all(-118,1000,220   ,0,2000,240   ,257,13);
+//move_all(-76,1000,220   ,0,2000,240   ,113,13);
+//move_all(-118,1000,220   ,0,2000,240   ,266,13);
 //TIM_SetCompare1(TIM3,300); 
 // sendmessage(0x37); 
 //  wrongnumbercompare(0x37);
@@ -665,13 +665,13 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //TIM_SetCompare1(TIM3,0);
 //set_wukuaipingtai_weizhi(0x01);//第1个物块放置的位置
 //set_zhuashou_kai();
-//move_all2(-76,250,0,104);
+//move_all2(-76,250,0,113);
 //chassis_path(3,select_way[3]);
 ///////////////////////////////////////////////////////////////////////暂存区放物料//////////////////////////////////////////////////////////
-//move_all(-76,1000,220   ,14,2000,240   ,104,13);
+//move_all(-76,1000,220   ,14,2000,240   ,113,13);
 //set_zhuashou_he();
-//move_all(-76,1000,220   ,0,2000,240   ,104,13);
-//move_all(-118,1000,220   ,0,2000,240   ,257,13);
+//move_all(-76,1000,220   ,0,2000,240   ,113,13);
+//move_all(-118,1000,220   ,0,2000,240   ,266,13);
 //TIM_SetCompare1(TIM3,300); 
 // sendmessage(0x37); 
 //	  wrongnumbercompare(0x37);
@@ -685,7 +685,7 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //	 fangzhi(task[4],2,p);
 //   fangzhi(task[5],3,p);
 //TIM_SetCompare1(TIM3,0); 
-//move_all2(-118,250,0,257);  //边走边把抓夹调整到相对的位置
+//move_all2(-118,250,0,266);  //边走边把抓夹调整到相对的位置
 ////////////////////////////////////////////////////////////////////////回到原料区取物料//////////////////////////////////////////////////////
 //chassis_path(4,select_way[4]);
 //		TIM_SetCompare1(TIM3,300);
@@ -709,14 +709,14 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //	TIM_SetCompare1(TIM3,0);//关闭补光灯
 //car_move_distance(-xback,0,100,80);
 //set_wukuaipingtai_weizhi(0x01);//第1个物块放置的位置
-//move_all2(-76,250,0,104);
+//move_all2(-76,250,0,113);
 ///////////////////////////////////////////////////////////第二次到达粗加工区放置物料///////////////////////////////////////////////////
 //chassis_path(5,select_way[5]);
 //p=task1[3];
-//move_all(-76,1000,220   ,14,2000,240   ,104,13);
+//move_all(-76,1000,220   ,14,2000,240   ,113,13);
 //set_zhuashou_he();
-//move_all(-76,1000,220   ,0,2000,240   ,104,13);
-//move_all(-118,1000,220   ,0,2000,240   ,257,13);
+//move_all(-76,1000,220   ,0,2000,240   ,113,13);
+//move_all(-118,1000,220   ,0,2000,240   ,266,13);
 //TIM_SetCompare1(TIM3,300); 
 // sendmessage(0x37); 
 //  wrongnumbercompare(0x37);
@@ -733,7 +733,7 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //   na(task1[4],2);
 //	 na(task1[5] ,3);
 //TIM_SetCompare1(TIM3,0);
-//move_all2(-118,250,0,257);  //边走边把抓夹调整到相对的位置
+//move_all2(-118,250,0,266);  //边走边把抓夹调整到相对的位置
 //////////////////////////////////////////////////////////////第二次到暂存区进行码垛////////////////////////////////////////////////////////
 //chassis_path(6,select_way[6]);
 //		sendmessage(0x67);//发命令让视觉拍照识别数字中心位置   
@@ -750,7 +750,7 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 //	maduo(task[targetpos] ,2);
 //	 maduochoose(task1[2]);
 //	 maduo(task[targetpos] ,3);
-//move_all2(-118,250,0,257);  //边走边把抓夹调整到相对的位置
+//move_all2(-118,250,0,266);  //边走边把抓夹调整到相对的位置
 //chassis_path(7,select_way[7]);
    }
 #endif
@@ -761,33 +761,33 @@ while(woshouceshi()==0)  //等待发送握手命令,在命令发送之前这个�
 	 
    if(place==1){  //  第一次
    set_zhuashou_kai();
-  move_all(-118,1000,220   ,24,2000,240   ,257,13); 
+  move_all(-118,1000,220   ,24,2000,240   ,266,13);
 	set_zhuashou_he();
-	move_all(-118,1000,220   ,0,2000,240   ,257,13); 
+	move_all(-118,1000,220   ,0,2000,240   ,266,13);
 	move_all (-76,1000,220  ,0,1000,240  ,104,13);
 	move_all (-76,1000,220  ,5,1000,240   ,104,13);
   set_zhuashou_kai();
-	move_all(-118,1000,220   ,0,2000,240   ,257,13);
+	move_all(-118,1000,220   ,0,2000,240   ,266,13);
 		 }
      if(place==2){	 //第二次		 
-    move_all(45,1000,220   ,0,2000,240   ,232,13);
-  move_all(45,1000,220   ,24,2000,240   ,232,13); 
+    move_all(45,1000,220   ,0,2000,240   ,241,13);
+  move_all(45,1000,220   ,24,2000,240   ,241,13);
 	set_zhuashou_he();
 	move_all (-76,1000,220  ,0,1000,240   ,104,13);
 	move_all (-76,1000,220  ,5,1000,240   ,104,13);
 	set_zhuashou_kai();
-	move_all(-118,1000,220   ,0,2000,240   ,257,13); 
+	move_all(-118,1000,220   ,0,2000,240   ,266,13);
 		 }
 	if(place==3)
 	{
-	 move_all(45,1000,220   ,0,2000,240   ,280,13);
-  move_all(45,1000,220   ,24,2000,240   ,280,13); 
+	 move_all(45,1000,220   ,0,2000,240   ,289,13);
+  move_all(45,1000,220   ,24,2000,240   ,289,13);
 	 set_zhuashou_he();
 	move_all (-76,1000,220  ,0,1000,240   ,104,13);
 	move_all (-76,1000,220  ,5,1000,240   ,104,13);
 	set_zhuashou_kai();
 	move_all (-76,1000,220  ,0,1000,240   ,104,13);
-	move_all(-118,1000,220   ,0,2000,240   ,257,13);
+	move_all(-118,1000,220   ,0,2000,240   ,266,13);
 	
 	}
 		 }
@@ -920,8 +920,8 @@ void na(uint8_t task,uint8_t number1)
    if(task==1)
 	 {
 	 set_zhuashou_kai();
-  move_all(-8,1000,220   ,0,2000,240   ,316,13);  
-  move_all(-8,1000,220   ,110,2000,240   ,316,13); 
+  move_all(-8,1000,220   ,0,2000,240   ,325,13);
+  move_all(-8,1000,220   ,110,2000,240   ,325,13);
 	set_zhuashou_he();
 	move_all (-76,1000,220  ,0,1000,240   ,316,13);
 	move_all (-76,1000,220  ,0,1000,240   ,104,13);
@@ -932,8 +932,8 @@ void na(uint8_t task,uint8_t number1)
 		if(task==2)
 	 {
 	 set_zhuashou_kai();
-  move_all(-73,1000,220   ,0,2000,240   ,261,13);  
-  move_all(-73,1000,220   ,110,2000,240   ,261,13); 
+  move_all(-73,1000,220   ,0,2000,240   ,270,13);
+  move_all(-73,1000,220   ,110,2000,240   ,270,13);
 	set_zhuashou_he();
 	move_all (-76,1000,220  ,0,1000,240 ,261,13);
   move_all (-76,1000,220  ,0,1000,240 ,104,13);
@@ -944,8 +944,8 @@ void na(uint8_t task,uint8_t number1)
 	if(task==3)
 	 {
 	 set_zhuashou_kai();
-  move_all(-6,1000,220   ,0,2000,240   ,203,13);  
-  move_all(-6,1000,220   ,110,2000,240   ,203,13); 
+  move_all(-6,1000,220   ,0,2000,240   ,212,13);
+  move_all(-6,1000,220   ,110,2000,240   ,212,13);
 	set_zhuashou_he();
 	move_all (-76,1000,220  ,0,1000,240   ,203,13);
 	move_all (-76,1000,220  ,0,1000,240   ,104,13);
@@ -985,7 +985,7 @@ int woshouceshi(void)
 	 }
  }
 
-//if task_choose = 0x01  //则为检测转盘中心
+// task_choose: 0x01 = disk center, 0x02 = material aligned to the claw.
 //distance  //为物块的高度
 //color //为选择定标到哪一个物块的位置 为0表示任何位置都可以
 static void DecodeMaterialPosition(const uint8_t *packet, uint8_t task_choose)
@@ -993,10 +993,11 @@ static void DecodeMaterialPosition(const uint8_t *packet, uint8_t task_choose)
 	x_origin = (packet[0]-0x30)*1000+(packet[1]-0x30)*100+(packet[2]-0x30)*10+(packet[3]-0x30);
 	y_origin = (packet[4]-0x30)*1000+(packet[5]-0x30)*100+(packet[6]-0x30)*10+(packet[7]-0x30);
 	float bilichi = 0;
-	if(task_choose == 0x01){
+	if(task_choose == 0x01 || task_choose == 0x02){
 	bilichi = -0.0035f*68.0f + 1.1967f;
-		x_origin = 282-x_origin ;
-		y_origin = 194-y_origin ;
+		// Use the claw zone 1 center from vision_modules/claw.py for material.
+		x_origin = (task_choose == 0x01 ? 282 : 295)-x_origin;
+		y_origin = (task_choose == 0x01 ? 194 : 308)-y_origin;
 		direct_x = x_origin * bilichi;   
 	direct_y = y_origin * bilichi;
 		xback =direct_x;

@@ -44,7 +44,7 @@ static uint8_t WebDebug_ValidSegment(const WebActionSegment *s)
                     s->speed >= 100U && s->speed <= 2000U && s->accel > 0U;
     case 5U: return s->value >= 0 && s->value <= 130 &&
                     s->speed >= 100U && s->speed <= 2000U && s->accel > 0U;
-    case 6U: return s->value >= -20 && s->value <= 351 &&
+    case 6U: return s->value >= YUANTAI_MIN_DEG && s->value <= YUANTAI_MAX_DEG &&
                     s->speed >= 200U && s->speed <= 3000U;
     case 7U: case 8U: return 1U;
     case 9U: return s->value >= 18 && s->value <= 70;

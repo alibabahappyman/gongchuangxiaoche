@@ -2,18 +2,6 @@
 #define __PWM_H
 #include "stdint.h"  //让keil认识uint16_t
 
-// 定义伺服机构参数结构体
-typedef struct {
-    float start_angle;    	//从什么角度开始
-    float target_angle;	  	//目标是旋转多少角度
-    float current_angle;  	//当前的角度是多少
-   volatile  int moving_flag;    // 插值更新标志，1: 正在运动；0: 空闲
-    int t;            // 时间变量，用于插值计算
-	int time;		  //整个插值运动所需的时间
-    void (*SetServoAngle)(float angle);  // 设置当前角度的函数指针
-} Servo_t;
-
-
 void PWM_Init(void);
 void PWM_SetCompare2(uint16_t Compare);
 void PWM_SetCompare3(uint16_t Compare);
@@ -22,10 +10,15 @@ void PWM_SetCompare4(uint16_t Compare);
 
 void set_zhuashou_he(void);
 void set_zhuashou_kai(void);
+/* Preserve the existing servo pulse range in absolute degrees. */
+#define YUANTAI_MIN_DEG (-11)
+#define YUANTAI_MAX_DEG 360
+
 void set_yuantai_Angle(float target, float time);
 void Yuantai_GetAngles(float *current, float *target);
 void Yuantai_Hold(void);
 void set_zhuashou_Angle(float target_abs, float speed);
+void Wukuaipingtai_Hold(void);
 void set_wukuaipingtai_Angle(float target_abs, float speed);
 void set_wukuaipingtai_weizhi(int pos);
 

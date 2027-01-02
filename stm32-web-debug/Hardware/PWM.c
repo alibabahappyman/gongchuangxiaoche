@@ -1,4 +1,5 @@
 #include "stm32f4xx.h"                  // Device header
+#include "PWM.h"
 #include "yyb_move.h"
 #include "math.h"
 #include "servo.h"
@@ -18,22 +19,14 @@ typedef struct {
     void (*SetServoAngle)(float angle);  // 设置当前角度的函数指针
 } Servo_t;
 
-/* Signed commands are relative to the power-on position (550 us = 9 deg).
- * Trial command range: -20 .. +351 deg; no wrap-around at either end.
- * -20 deg requests about 439 us, below the original 500 us calibration.
- */
-#define YUANTAI_POWER_ON_DEG 9.0f
-#define YUANTAI_MIN_RELATIVE_DEG (-20.0f)
+/* The startup angle and all commanded angles are absolute servo degrees. */
+#define YUANTAI_POWER_ON_DEG 19.0f
 
-static float yuantai_absolute_angle(float relative_angle)
+static float yuantai_clamp_angle(float angle)
 {
-    float absolute_angle = YUANTAI_POWER_ON_DEG + relative_angle;
-    if (absolute_angle < YUANTAI_POWER_ON_DEG + YUANTAI_MIN_RELATIVE_DEG) {
-        absolute_angle = YUANTAI_POWER_ON_DEG + YUANTAI_MIN_RELATIVE_DEG;
-    } else if (absolute_angle > 360.0f) {
-        absolute_angle = 360.0f;
-    }
-    return absolute_angle;
+    if (angle < YUANTAI_MIN_DEG) return YUANTAI_MIN_DEG;
+    if (angle > YUANTAI_MAX_DEG) return YUANTAI_MAX_DEG;
+    return angle;
 }
 
 Servo_t yuantai = {YUANTAI_POWER_ON_DEG, YUANTAI_POWER_ON_DEG,
@@ -167,8 +160,8 @@ void Yuantai_GetAngles(float *current, float *target)
 {
     uint32_t interrupts = __get_PRIMASK();
     __disable_irq();
-    *current = yuantai.current_angle - YUANTAI_POWER_ON_DEG;
-    *target = yuantai.target_angle - YUANTAI_POWER_ON_DEG;
+    *current = yuantai.current_angle;
+    *target = yuantai.target_angle;
     __set_PRIMASK(interrupts);
 }
 
@@ -181,7 +174,7 @@ void Yuantai_Hold(void)
     __set_PRIMASK(interrupts);
 }
 
-/* target: signed degrees from power-on zero; time: milliseconds. */
+/* target: absolute servo degrees; time: milliseconds. */
 void set_yuantai_Angle(float target, float time)
 {
 #if WEB_DEBUG_MODE
@@ -191,7 +184,7 @@ void set_yuantai_Angle(float target, float time)
     Servo_t *servo = &yuantai;
     servo->moving_flag = 0;
     servo->start_angle = servo->current_angle;
-    servo->target_angle = yuantai_absolute_angle(target);
+    servo->target_angle = yuantai_clamp_angle(target);
     servo->t = 0.0f;
     servo->time = (time < 20.0f) ? 20.0f : time;
     servo->moving_flag = 1;
@@ -249,6 +242,17 @@ void set_wukuaipingtai_Angle(float target, float time){
     // 等待运动完成，注意这里改为等待moving_flag为0
 //    while(servo->moving_flag != 0){}
 //    delay_ms1(50);
+}
+
+void Wukuaipingtai_Hold(void)
+{
+    uint32_t interrupts = __get_PRIMASK();
+    __disable_irq();
+    wukuaipingtai.moving_flag = 0;
+    wukuaipingtai.start_angle = wukuaipingtai.current_angle;
+    wukuaipingtai.target_angle = wukuaipingtai.current_angle;
+    wukuaipingtai.t = 0;
+    __set_PRIMASK(interrupts);
 }
 
 void set_wukuaipingtai_weizhi(int pos)
@@ -311,18 +315,18 @@ void TIM2_IRQHandler(void) {
 	double time2 = shengjiang_control(target_pos1,speed1,accel1);
 	double time;
 	float scale =1.0f;
-	if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 28){
-		time = 120 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 50){
-		time = 100 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 100){
-		time = 85 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 150){
-		time = 70 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 250){
-		time = 60 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
+	if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 28){
+		time = 120 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 50){
+		time = 100 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 100){
+		time = 85 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 150){
+		time = 70 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 250){
+		time = 60 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
 	}else{
-		time = 50 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
+		time = 50 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
 	}
 	time =time *scale ;
 	if (time < 20.0f) { time = 20.0f; }
@@ -352,18 +356,18 @@ void move_all2(float target_pos, uint16_t speed, float target_pos1,float target)
   pingtui_control(target_pos,speed,accel);
 	shengjiang_control(target_pos1,speed1,accel1);
 	double time; //云台转动时间
-	if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 28){
-		time = 120 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 50){
-		time = 100 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 100){
-		time = 85 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 150){
-		time = 70 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
-	}else if(fabs(yuantai_absolute_angle(target) - yuantai.current_angle) <= 250){
-		time = 60 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
+	if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 28){
+		time = 120 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 50){
+		time = 100 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 100){
+		time = 85 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 150){
+		time = 70 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
+	}else if(fabs(yuantai_clamp_angle(target) - yuantai.current_angle) <= 250){
+		time = 60 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
 	}else{
-		time = 50 * fabs(yuantai_absolute_angle(target) - yuantai.current_angle)/13.0f;
+		time = 50 * fabs(yuantai_clamp_angle(target) - yuantai.current_angle)/13.0f;
 	}
 	 time=time*scale ;
 	if (time < 20.0f) { time = 20.0f; }

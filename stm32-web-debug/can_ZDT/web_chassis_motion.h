@@ -84,6 +84,10 @@ uint8_t Chassis_BackTurnForward(float back_distance_mm, float turn_delta_deg,
                                 const ChassisMotionConfig *motion_config,
                                 const ChassisTurnConfig *turn_config);
 
+#define CHASSIS_ALIGNMENT_TOLERANCE_MM 0.5f
+uint8_t Chassis_MoveAlignmentAxis(uint8_t axis_y, float distance_mm,
+                                  ChassisAbortCheck abort_check);
+
 /* Uses four wheel encoders to verify travel before returning success. */
 uint8_t Chassis_MoveAxisEncoderCancelable(uint8_t axis_y, float distance_mm,
                                           const ChassisMotionConfig *config,
