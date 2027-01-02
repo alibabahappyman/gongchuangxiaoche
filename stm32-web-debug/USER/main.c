@@ -333,7 +333,7 @@ static void WebDebug_Command(char *line)
     value = strtol(end, &end, 10);
     if (*end != '\0') { UART5_SendString("ERR,VALUE\r\n"); return; }
     if (strncmp(line, "DBG,GRIP,ANGLE,", 15) == 0) {
-        if (value < 10 || value > 70) { UART5_SendString("ERR,RANGE\r\n"); return; }
+        if (value < GRIP_MIN_DEG || value > GRIP_MAX_DEG) { UART5_SendString("ERR,RANGE\r\n"); return; }
         set_zhuashou_Angle((float)value, 350.0f);
         (void)snprintf(web_reply,sizeof(web_reply),"OK,GRIP,ANGLE,%ld\r\n",value);
         UART5_SendString(web_reply);

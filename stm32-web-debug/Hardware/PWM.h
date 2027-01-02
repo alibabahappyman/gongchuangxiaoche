@@ -14,6 +14,10 @@ void set_zhuashou_kai(void);
 #define YUANTAI_MIN_DEG (-11)
 #define YUANTAI_MAX_DEG 360
 
+/* Requested gripper degrees, before servo compensation. */
+#define GRIP_MIN_DEG 10
+#define GRIP_MAX_DEG 70
+
 void set_yuantai_Angle(float target, float time);
 void Yuantai_GetAngles(float *current, float *target);
 void Yuantai_Hold(void);
