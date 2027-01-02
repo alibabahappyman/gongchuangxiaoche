@@ -1,6 +1,7 @@
 """One JSON request on stdin, executed through the owner's USB SSH connection."""
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -53,6 +54,45 @@ def profiles():
     return result
 
 
+def recent_failures():
+    # The active profile often disappears before the next browser poll.
+    # Match by UUID only and keep journal data off the wire.
+    try:
+        result = run('journalctl','-b','-u','NetworkManager.service','--since=-15min',
+                     '-n','400','--no-pager','-o','cat')
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if result.returncode:
+        return {}
+    failures = {}
+    current = None
+    for line in result.stdout.decode('utf8','replace').splitlines():
+        if 'device (wlan0):' not in line:
+            continue
+        if 'Activation: starting connection' in line:
+            match = re.search(r'\(([a-fA-F0-9-]{36})\)\s*$', line)
+            current = match.group(1).lower() if match else None
+        elif current and '-> activated' in line:
+            failures.pop(current, None)
+            current = None
+        elif current and '-> failed' in line:
+            reason = re.search(r"reason '([a-z0-9-]+)'", line)
+            code = reason.group(1) if reason else ''
+            failures[current] = {
+                'no-secrets':'未取得凭据，请核对密码',
+                'ssid-not-found':'未找到热点，请检查名称和频段',
+                'supplicant-timeout':'无线认证超时，请检查信号和加密方式',
+                'supplicant-disconnect':'无线认证中断，请检查密码和信号',
+                'supplicant-failed':'无线认证失败',
+                'ip-config-unavailable':'未取得 IP 地址，请检查热点地址分配',
+                'dhcp-failed':'DHCP 分配地址失败',
+            }.get(code, '连接失败，原因未确认')
+            current = None
+        elif '-> disconnected' in line:
+            current = None
+    return failures
+
+
 def snapshot(scan=False):
     notice = ''
     if scan:
@@ -91,14 +131,16 @@ def snapshot(scan=False):
         if addresses:
             ip = str(addresses[0]['address'])
     saved = profiles()
+    failures = recent_failures() if saved else {}
     for uid, item in saved.items():
         item.pop('path')
-        item.update(uuid=uid, current=uid == current)
+        item.update(uuid=uid, current=uid == current, visible=item['ssid'] in nearby,
+                    lastFailure='' if uid == current else failures.get(uid, ''))
     service = run('systemctl','show','robot-ecs-tunnel.service','-p','MainPID','--value').stdout.strip()
     sockets = run('ss','-Hntp','state','established').stdout.splitlines()
     tunnel = service.isdigit() and service != b'0' and any(
         any(b'8.217.153.127:'+port in line.split() for port in (b'443', b'2222', b'22')) and b'pid='+service+b',' in line for line in sockets)
-    return dict(vision=vision_mode(),bootMode=boot_mode(),message=notice,connected=connected, ssid=ssid or saved.get(current,{}).get('ssid',''),
+    return dict(temporaryDisconnect=True,vision=vision_mode(),bootMode=boot_mode(),message=notice,connected=connected, ssid=ssid or saved.get(current,{}).get('ssid',''),
                 state=int(d['State']), signal=strength, ip=ip, tunnel=tunnel,
                 saved=sorted(saved.values(),key=lambda x:-x['priority']),
                 nearby=sorted(nearby.values(),key=lambda x:-x['signal']))
@@ -355,7 +397,8 @@ def handle(req):
         profile = {
           'connection': {'id':ssid,'uuid':str(uuid.uuid4()),'type':WIFI,
                          'interface-name':'wlan0','autoconnect':dbus.Boolean(True),
-                         'autoconnect-priority':dbus.Int32(priority)},
+                         'autoconnect-priority':dbus.Int32(priority),
+                         'autoconnect-retries':dbus.Int32(1)},
           WIFI: {'ssid':dbus.ByteArray(ssid.encode()),'mode':'infrastructure','security':SEC},
           SEC: {'key-mgmt':'wpa-psk','psk':password},
           'ipv4':{'method':'auto'},'ipv6':{'method':'auto'}}
@@ -383,15 +426,12 @@ def handle(req):
         active = props(device,'.Device')['ActiveConnection']
         if active == '/' or str(props(active,'.Connection.Active')['Uuid']) != uid:
             raise Problem('当前热点已变化，请刷新')
-        if saved[uid]['auto']:
-            set_auto(uid, False)
+        # Deactivate this connection without changing the profile or disabling wlan0.
         try:
             manager.DeactivateConnection(active)
         except dbus.DBusException:
-            if saved[uid]['auto']:
-                set_auto(uid, True)
             raise Problem('断开未确认，请刷新查看网络状态')
-        return {'message':'已请求断开，密码已保留。该热点已设为仅手动连接'}
+        return {'message':'已请求临时断开，密码和自动连接设置不变。可点「连接」恢复'}
     if action == 'priority':
         if run('nmcli','con','modify','uuid',uid,
                'connection.autoconnect-priority',str(priority)).returncode:

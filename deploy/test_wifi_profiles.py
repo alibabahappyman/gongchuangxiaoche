@@ -26,7 +26,7 @@ class WifiProfiles(unittest.TestCase):
 
     def test_disconnect(self):
         self.call('disconnect')
-        wifi.run.assert_called_once_with('nmcli','con','modify','uuid','id','connection.autoconnect','no')
+        wifi.run.assert_not_called()
         wifi.manager.DeactivateConnection.assert_called_once_with('/active')
 
     def test_stale(self):
@@ -35,10 +35,38 @@ class WifiProfiles(unittest.TestCase):
         wifi.run.assert_not_called()
         wifi.manager.DeactivateConnection.assert_not_called()
 
-    def test_restore(self):
+    def test_failed_disconnect_keeps_settings(self):
         wifi.manager.DeactivateConnection.side_effect = RuntimeError
         self.assertRaises(wifi.Problem, self.call, 'disconnect')
-        self.assertEqual([x[0][-1] for x in wifi.run.call_args_list], ['no','yes'])
+        wifi.run.assert_not_called()
+
+    def test_failures_are_per_profile(self):
+        a, b = 'a'*36, 'b'*36
+        begin = "device (wlan0): Activation: starting connection 'private' (%s)"
+        failed = "device (wlan0): state change: config -> failed (reason 'no-secrets')"
+        log = [begin % a, failed, begin % b, failed,
+               begin % a, 'device (wlan0): state change: secondaries -> activated']
+        wifi.run.return_value.stdout = '\n'.join(log).encode()
+        result = wifi.recent_failures()
+        self.assertEqual(set(result), {b})
+        self.assertIn('密码',result[b])
+        self.assertNotIn('private', str(result))
+        wifi.run.side_effect = OSError
+        self.assertEqual(wifi.recent_failures(), {})
+
+    def test_wait_for_network_manager(self):
+        spec = importlib.util.spec_from_file_location('setup_test',Path(__file__).with_name('setup_ap.py'))
+        ap = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, dbus=Mock()):
+            spec.loader.exec_module(ap)
+        for state in (20,30,40,50,60,70,80,90,100,110,120):
+            ap.command = Mock(return_value=('%d (state)' % state).encode())
+            self.assertEqual(ap.ready_to_start(), state in (30,120))
+
+    def test_explicit_auto(self):
+        self.call('auto', enabled=False)
+        wifi.run.assert_called_once_with('nmcli','con','modify','uuid','id','connection.autoconnect','no')
+        wifi.manager.DeactivateConnection.assert_not_called()
 
     def test_manual_priority(self):
         self.call('auto', enabled=False)

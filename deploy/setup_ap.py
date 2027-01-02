@@ -78,12 +78,18 @@ def eligible():
             and command('nmcli','radio','wifi') == b'enabled')
 
 
+def ready_to_start():
+    # Don't interrupt association or DHCP. Keep an existing AP until IP success.
+    state = command('nmcli','-g','GENERAL.STATE','device','show','wlan0').split()
+    return bool(state) and state[0] in (b'30', b'120')
+
+
 def serve():
     firewall(True)
     command('iw','dev','wlan0','interface','add',IF,'type','__ap')
     command('nmcli','device','set',IF,'autoconnect','no')
     time.sleep(2)
-    if not eligible():
+    if not eligible() or not ready_to_start():
         return
     create()
     dhcp = subprocess.Popen(['dnsmasq','--keep-in-foreground','--conf-file=/dev/null',
@@ -109,7 +115,7 @@ if __name__ == '__main__':
                 since = None
             elif since is None:
                 since = time.monotonic()
-            elif time.monotonic() - since >= 60:
+            elif time.monotonic() - since >= 60 and ready_to_start():
                 try:
                     serve()
                 finally:
