@@ -16,6 +16,7 @@ static uint8_t web_route_vision_command;
 static uint8_t web_match_pass, web_match_block;
 static float web_match_return_x;
 static uint8_t web_camera_command;
+static uint8_t web_probe; /* 1 waiting, 2 discard late frames until next explicit request */
 static uint32_t web_camera_started;
 
 static uint8_t WebDebug_RouteDigits(const uint8_t *packet, uint8_t count);
@@ -55,6 +56,7 @@ static void WebDebug_RouteEnd(const char *status)
 
 static void WebDebug_RouteSend(uint8_t command)
 {
+    if (web_probe==2U) web_probe=0U;
     sendmessage(command);
     (void)snprintf(web_reply,sizeof(web_reply),"TX,USART1,%02X\r\n",command);
     UART5_SendString(web_reply);
@@ -94,8 +96,29 @@ static uint8_t WebDebug_CameraCommand(char *line)
     long angle_cmd, duration, command;
     char extra;
     if (strncmp(line,"DBG,CAMERA,",11U)!=0) return 0U;
+    if (strcmp(line,"DBG,CAMERA,CANCEL")==0) {
+        if (web_probe==1U) {
+            web_camera_command=0U;
+            web_probe=2U;
+        }
+        UART5_SendString("OK,CAMERA,CANCEL\r\n");
+        return 1U;
+    }
     if (web_route_mode || web_segment_state==1U || web_camera_command || web_stop_requested) {
         UART5_SendString("ERR,CAMERA,BUSY\r\n");
+    } else if (strncmp(line,"DBG,CAMERA,PROBE,",17U)==0 && line[17] &&
+               !line[18] && strchr("kl1x7234abcmno890gdrt",line[17])) {
+        /* Camera switch and process restart have no measurement to await. */
+        if (line[17]=='r' || line[17]=='t') {
+            WebDebug_RouteSend((uint8_t)line[17]);
+            web_probe=2U;
+            UART5_SendString("OK,CAMERA,SENT\r\n");
+            return 1U;
+        }
+        web_probe=1U;
+        web_camera_command=(uint8_t)line[17];
+        web_camera_started=MotionClock_Millis();
+        WebDebug_RouteSend(web_camera_command);
     } else if (sscanf(line,"DBG,CAMERA,PAN,%ld,%ld%c",&angle_cmd,&duration,&extra)==2 &&
                angle_cmd>=-20 && angle_cmd<=351 && duration>=200 && duration<=3000) {
         set_yuantai_Angle((float)angle_cmd,(float)duration);
@@ -262,6 +285,13 @@ static uint8_t WebDebug_RouteVision(const uint8_t *packet)
     uint8_t i;
     int *bank;
 
+    if (web_probe==2U && !web_route_mode && !web_camera_command) return 1U;
+    if (web_probe==1U && web_camera_command) {
+        web_camera_command=0U;
+        web_probe=2U;
+        UART5_SendString("OK,CAMERA,PROBE\r\n");
+        return 1U;
+    }
     if (web_camera_command) {
         if (!web_stop_requested && WebDebug_CameraPacket(packet)) {
             WebDebug_CameraReport(web_camera_command,packet);
@@ -421,6 +451,7 @@ static void WebDebug_RoutePoll(void)
     if (!web_route_mode) {
         if (web_camera_command && (uint32_t)(MotionClock_Millis()-web_camera_started)>=RX_TIMEOUT_MS) {
             web_camera_command=0U;
+            if (web_probe) web_probe=2U;
             UART5_SendString("ERR,CAMERA,TIMEOUT\r\n");
         }
         return;

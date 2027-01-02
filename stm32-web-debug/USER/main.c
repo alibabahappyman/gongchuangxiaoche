@@ -241,7 +241,7 @@ static void WebDebug_Command(char *line)
     if (WebDebug_CameraCommand(line)) return;
     if (strcmp(line, "DBG,HELLO") == 0) {
         web_pan_sent=0U;
-        UART5_SendString("OK,HELLO,WEB_DEBUG_V1,UART5,9600,TASK_SET\r\n");
+        UART5_SendString("OK,HELLO,WEB_DEBUG_V1,UART5,9600,TASK_SET,PROBE,FREEVISION\r\n");
         WebDebug_State();
         WebDebug_SegmentStatus();
         return;
@@ -289,6 +289,7 @@ static void WebDebug_Command(char *line)
     if (strncmp(line,"DBG,USART1,SEND,",16)==0) {
         value=strtol(line+16,&end,10);
         if (*end || value<0 || value>255) { UART5_SendString("ERR,USART1,VALUE\r\n"); return; }
+        web_probe=0U;
         Serial_SendByte((uint8_t)value);
         (void)snprintf(web_reply,sizeof(web_reply),"TX,USART1,%02lX\r\n",value);
         UART5_SendString(web_reply); return;
@@ -296,6 +297,7 @@ static void WebDebug_Command(char *line)
     if (strcmp(line, "DBG,STOP") == 0) {
         web_stop_requested = 1U;
         web_camera_command=0U;
+        if (web_probe) web_probe=2U;
         Yuantai_Hold();
         Chassis_Stop();
         Emm_V5_Stop_Now(5U,false);
